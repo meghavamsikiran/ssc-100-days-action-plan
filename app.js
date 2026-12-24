@@ -222,19 +222,6 @@ function isoToExcelDate(iso) {
   return new Date(Date.UTC(y, m - 1, d));
 }
 
-function parseDMYToISO(str) {
-  if (!str) return "";
-  const s = String(str).trim();
-  if (s === "") return "";
-  const m = s.match(/^(\d{1,2})[-\/\s.](\d{1,2})[-\/\s.](\d{4})$/);
-  if (!m) return null;
-  const dd = Number(m[1]), mm = Number(m[2]), yyyy = Number(m[3]);
-  if (mm < 1 || mm > 12 || dd < 1 || dd > 31 || yyyy < 2000 || yyyy > 2100) return null;
-  const d = new Date(yyyy, mm - 1, dd);
-  if (d.getFullYear() !== yyyy || d.getMonth() !== mm - 1 || d.getDate() !== dd) return null;
-  return `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
-}
-
 function formatDateDMY(iso) {
   if (!iso) return "";
   const parts = String(iso).split("-");
@@ -510,7 +497,6 @@ function filterIndicesBySearch(indices, query) {
 let isEditing = false;
 let isDirty = false;
 let draftDate = "";
-let draftDateText = "";
 let draftMarks = {};
 let draftErrors = {};
 let draftDateError = "";
@@ -677,8 +663,9 @@ function applyIncomingCloudStore(json) {
 }
 
 const TYPING_GUARD_IDS = new Set([
-  "schoolNotesInput", "newStudentName", "settingSchoolName", "settingUdise",
-  "settingMaxMarks", "newSubjectName", "newSubjectShort", "newHolidayDate", "newHolidayLabel"
+  "cloudSyncUrlInput", "schoolNotesInput", "newStudentName", "settingSchoolName", "settingUdise",
+  "settingMaxMarks", "newSubjectName", "newSubjectShort", "newSubjectMaxST",
+  "newHolidayDate", "newHolidayLabel", "genStartDate", "genEndDate"
 ]);
 
 function updateCloudButtons() {
@@ -844,7 +831,6 @@ function loadDraftForCurrentST() {
   const savedDate = getTestDate(saved, activeSection);
   const stats = computeSTStats(activeSubject, activeST, activeSection);
   draftDate = savedDate;
-  draftDateText = formatDateDMY(savedDate);
   draftMarks = cloneObj(saved.marks || {});
   draftErrors = {};
   draftDateError = "";
@@ -2650,35 +2636,16 @@ if (navTabsEl && navTabsWrapEl) {
   setTimeout(updateTabFade, 0);
 }
 
-function openNativeDatePicker(picker) {
-  if (!picker) return;
-  try {
-    if (typeof picker.showPicker === "function") {
-      picker.showPicker();
-      return;
-    }
-  } catch { /* fall back to click */ }
-  try { picker.click(); } catch { /* ignore */ }
-}
-
-function autoFormatDMYInput(inputEl) {
-  const raw = String(inputEl.value || "");
-  if (/^\d{3,8}$/.test(raw)) {
-    const digits = raw.slice(0, 8);
-    if (digits.length <= 2) return digits;
-    if (digits.length <= 4) return `${digits.slice(0, 2)}-${digits.slice(2)}`;
-    const formatted = `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`;
-    inputEl.value = formatted;
-    return formatted;
-  }
-  return raw;
-}
-
 function handleDateChange(e) {
-  const val = String(e.target.value || "").trim();
-  draftDate = val;
-  draftDateText = formatDateDMY(val);
-  draftDateError = val && !isValidISODate(val) ? "Please pick a valid date." : "";
+  const input = e.target;
+  if (input.validity && input.validity.badInput) {
+    draftDate = "";
+    draftDateError = "Please enter a valid date.";
+  } else {
+    const val = String(input.value || "").trim();
+    draftDate = val;
+    draftDateError = val && !isValidISODate(val) ? "Please pick a valid date." : "";
+  }
   isDirty = true;
   renderDateError();
   renderValidationBanner();
@@ -2710,9 +2677,12 @@ function handleSaveTest() {
     else delete cleanedMarks[idx];
   });
 
-  const dateDisplayVal = document.getElementById("stDateInput").value.trim();
+  const dateEl = document.getElementById("stDateInput");
+  const dateDisplayVal = dateEl.value.trim();
   const hasMarksInScope = targetIndices.some((idx) => cleanedMarks[idx] !== undefined);
-  if (dateDisplayVal !== "") {
+  if (dateEl.validity && dateEl.validity.badInput) {
+    draftDateError = "Please enter a valid date.";
+  } else if (dateDisplayVal !== "") {
     if (!isValidISODate(dateDisplayVal)) draftDateError = "Please pick a valid date.";
     else draftDate = dateDisplayVal;
   } else if (hasMarksInScope) {
@@ -2900,6 +2870,7 @@ document.getElementById("btnRenameYear").addEventListener("click", () => {
   store.years[newKey] = state;
   delete store.years[oldKey];
   store.activeYear = newKey;
+  safeStorageSet(ACTIVE_YEAR_KEY, newKey);
   saveState();
   updateDynamicLabels();
   renderSettingsTab();
@@ -3050,7 +3021,15 @@ document.getElementById("btnSaveSchool").addEventListener("click", () => {
   if (list.some((s, i) => i !== activeIdx && s.udise.toLowerCase() === udise.toLowerCase())) {
     return showToast(`Another saved school already uses UDISE "${udise}".`, "error");
   }
-  if (list[activeIdx]) {
+  const oldSchool = list[activeIdx];
+  const sharedWithOtherYears = oldSchool && Object.keys(store.years).some(
+    (yk) => yk !== store.activeYear && store.years[yk].school?.udise === oldSchool.udise
+  );
+  let targetSchoolIdx = activeIdx;
+  if (sharedWithOtherYears && (oldSchool.name !== name || oldSchool.udise !== udise)) {
+    list.push({ id: "sch_" + Date.now(), name, udise });
+    targetSchoolIdx = list.length - 1;
+  } else if (list[activeIdx]) {
     list[activeIdx].name = name;
     list[activeIdx].udise = udise;
   }
@@ -3069,13 +3048,22 @@ document.getElementById("btnSaveSchool").addEventListener("click", () => {
   state.school.name = name;
   state.school.udise = udise;
   state.maxMarks = maxM;
+  if (isDirty) {
+    const activeTest = getSavedTest(activeSubject, activeST);
+    const activeMaxM = getTestMaxMarks(activeTest);
+    draftErrors = {};
+    getFilteredStudentIndices(activeSection).forEach((idx) => {
+      const v = validateRawMark(draftMarks[idx], activeMaxM);
+      if (!v.valid) draftErrors[idx] = v.error;
+    });
+  }
   saveState();
   updateDynamicLabels();
   // Refresh school dropdown without wiping unrelated in-progress inputs on the Settings tab
   const schSel = document.getElementById("schoolProfileSelect");
   if (schSel) {
     schSel.innerHTML = list.map((sc, i) => `<option value="${i}">${escapeHtml(sc.name)} (${escapeHtml(sc.udise)})</option>`).join("");
-    schSel.value = String(activeIdx);
+    schSel.value = String(targetSchoolIdx);
   }
   if (keptExistingCount > 0) {
     showToast(`Settings saved! New tests use max ${maxM}. ${pluralTests(keptExistingCount)} already saved kept their original max marks.`, "success");
@@ -3109,6 +3097,7 @@ document.getElementById("btnAddSubject").addEventListener("click", () => {
   for (let i = 1; i <= maxST; i++) state.tests[name][i] = { date: "", marks: {} };
   document.getElementById("newSubjectName").value = "";
   document.getElementById("newSubjectShort").value = "";
+  document.getElementById("newSubjectMaxST").value = "";
   saveState();
   renderSubjectsConfig();
   rebuildSubjectSelect();
@@ -3117,9 +3106,12 @@ document.getElementById("btnAddSubject").addEventListener("click", () => {
 });
 
 document.getElementById("btnAddHoliday").addEventListener("click", () => {
-  const iso = document.getElementById("newHolidayDate").value.trim();
+  const dateEl = document.getElementById("newHolidayDate");
+  const iso = dateEl.value.trim();
   const label = document.getElementById("newHolidayLabel").value.trim();
-  if (!isValidISODate(iso)) return showToast("Please pick a valid holiday date.", "error");
+  if ((dateEl.validity && dateEl.validity.badInput) || !isValidISODate(iso)) {
+    return showToast("Please pick a valid holiday date.", "error");
+  }
   if (!label) return showToast("Enter a holiday label.", "error");
   if (!isDateWithinAcademicYear(iso, state.academicYear)) {
     if (!confirm(`Holiday date ${formatDateDMY(iso)} is outside Academic Year ${state.academicYear}. Add it anyway?`)) return;
@@ -3149,9 +3141,13 @@ document.getElementById("btnAddHoliday").addEventListener("click", () => {
 });
 
 document.getElementById("btnGenWeekends").addEventListener("click", () => {
-  const startIso = document.getElementById("genStartDate").value.trim();
-  const endIso = document.getElementById("genEndDate").value.trim();
-  if (!isValidISODate(startIso) || !isValidISODate(endIso)) return showToast("Please pick valid start and end dates.", "error");
+  const startEl = document.getElementById("genStartDate");
+  const endEl = document.getElementById("genEndDate");
+  const startIso = startEl.value.trim();
+  const endIso = endEl.value.trim();
+  if ((startEl.validity && startEl.validity.badInput) || (endEl.validity && endEl.validity.badInput) || !isValidISODate(startIso) || !isValidISODate(endIso)) {
+    return showToast("Please pick valid start and end dates.", "error");
+  }
   if (endIso < startIso) return showToast("End date must be on or after start date.", "error");
   const [sy, sm, sd] = startIso.split("-").map(Number);
   const [ey, em, ed] = endIso.split("-").map(Number);
@@ -3359,6 +3355,7 @@ window.addEventListener("visibilitychange", () => {
 
 // Boot
 updateDynamicLabels();
+updateCloudButtons();
 rebuildSubjectSelect();
 rebuildGradeScopeFilter();
 loadDraftForCurrentST();
