@@ -410,7 +410,7 @@ th.col-sno, td.col-sno { width: 52px; font-weight: 600; color: var(--muted); }
 .badge-c { background: #fef3c7; color: #92400e; }
 .badge-d, .badge-blooming { background: #fee2e2; color: #991b1b; }
 .badge-d5 { background: #ffedd5; color: #9a3412; }
-.badge-ab { background: #f1f5f9; color: #475569; }
+.badge-ab { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
 .badge-empty { color: #94a3b8; font-weight: 500; }
 .badge-saved { background: #dcfce7; color: #166534; }
 .badge-editing { background: #fef3c7; color: #92400e; }
