@@ -1,6 +1,7 @@
 /* 100 Days Action Plan — Multi-Year, Configurable Subjects & Slip Tests */
 const STORE_KEY = "ssc_action_plan_store_v3";
 const LEGACY_STORAGE_KEY = "ssc2027_action_plan_v1";
+const CLOUD_URL_KEY = "ssc_gsheet_webapp_url_v1";
 
 const DEFAULT_SUBJECTS = [
   { key: "TELUGU", name: "TELUGU", short: "TEL", maxST: 9 },
@@ -400,9 +401,107 @@ let draftMarks = {};
 let draftErrors = {};
 let draftDateError = "";
 
+let cloudPushTimer = null;
+
+function getCloudUrl() {
+  return (localStorage.getItem(CLOUD_URL_KEY) || "").trim();
+}
+
+function setCloudStatus(msg, type = "info", badgeText = null, badgeCls = null) {
+  const statusEl = document.getElementById("cloudSyncStatus");
+  const badgeEl = document.getElementById("cloudSyncBadge");
+  if (statusEl) {
+    statusEl.textContent = msg;
+    statusEl.className = `inline-alert inline-alert-${type}`;
+  }
+  if (badgeEl && badgeText) {
+    badgeEl.textContent = badgeText;
+    badgeEl.className = `badge ${badgeCls || "badge-empty"}`;
+  }
+}
+
+function isValidCloudUrl(url) {
+  return /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec(\?.*)?$/.test(String(url || "").trim());
+}
+
+async function pushToCloud(silent = true) {
+  const url = getCloudUrl();
+  if (!url) return false;
+  try {
+    setCloudStatus("Syncing changes to Google Sheet...", "info", "Syncing...", "badge-editing");
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(store)
+    });
+    const json = await res.json();
+    if (!json || !json.ok) throw new Error(json?.error || "Sync failed");
+    const t = new Date().toLocaleTimeString();
+    setCloudStatus(`✓ Connected & synced to Google Sheet at ${t}.`, "success", "Connected", "badge-saved");
+    if (!silent) showToast("Pushed all data to Google Sheet!", "success");
+    return true;
+  } catch (err) {
+    setCloudStatus(`✕ Could not push to Google Sheet: ${err.message || err}. Changes remain saved locally.`, "error", "Sync Error", "badge-blooming");
+    if (!silent) showToast("Cloud push failed. Check Web App URL.", "error");
+    return false;
+  }
+}
+
+async function pullFromCloud(silent = false) {
+  const url = getCloudUrl();
+  if (!url) return false;
+  try {
+    setCloudStatus("Loading latest data from Google Sheet...", "info", "Syncing...", "badge-editing");
+    const res = await fetch(`${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`);
+    const json = await res.json();
+    if (!json || !json.ok) throw new Error(json?.error || "Failed to load");
+    if (json.empty || !json.store || !json.store.years) {
+      setCloudStatus("Connected to Google Sheet (sheet is empty). Click 'Push to Sheet' to upload your current data.", "info", "Connected", "badge-b");
+      if (!silent) showToast("Google Sheet is empty. Click Push to Sheet to upload.", "info");
+      return true;
+    }
+    const incomingYears = {};
+    Object.keys(json.store.years).forEach((yk) => {
+      incomingYears[yk] = normalizeYearData(json.store.years[yk], yk);
+    });
+    const nextActive = incomingYears[json.store.activeYear] ? json.store.activeYear : Object.keys(incomingYears)[0];
+    store = {
+      version: 3,
+      activeYear: nextActive,
+      schools: Array.isArray(json.store.schools) ? json.store.schools : store.schools,
+      years: incomingYears
+    };
+    state = store.years[store.activeYear];
+    localStorage.setItem(STORE_KEY, JSON.stringify(store));
+    ensureValidActiveSelection();
+    updateDynamicLabels();
+    rebuildSubjectSelect();
+    rebuildGradeScopeFilter();
+    loadDraftForCurrentST();
+    const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab || "entry";
+    if (activeTab === "entry") renderEntryTab();
+    if (activeTab === "grades") renderGradesTab();
+    if (activeTab === "sheet1") renderSheet1Tab();
+    if (activeTab === "sheet2") renderSheet2Tab();
+    if (activeTab === "settings") renderSettingsTab();
+    const t = new Date().toLocaleTimeString();
+    setCloudStatus(`✓ Synced from Google Sheet at ${t}.`, "success", "Connected", "badge-saved");
+    if (!silent) showToast("Loaded latest data from Google Sheet!", "success");
+    return true;
+  } catch (err) {
+    setCloudStatus(`✕ Could not pull from Google Sheet: ${err.message || err}. Using local data.`, "error", "Sync Error", "badge-blooming");
+    if (!silent) showToast("Cloud pull failed. Check Web App URL.", "error");
+    return false;
+  }
+}
+
 function saveState() {
   store.years[store.activeYear] = state;
   localStorage.setItem(STORE_KEY, JSON.stringify(store));
+  if (getCloudUrl()) {
+    clearTimeout(cloudPushTimer);
+    cloudPushTimer = setTimeout(() => pushToCloud(true), 800);
+  }
 }
 
 function getSavedTest(subjectKey, stNum) {
@@ -1520,6 +1619,12 @@ function getActiveSchoolProfileIndex() {
 }
 
 function renderSettingsTab() {
+  const urlInp = document.getElementById("cloudSyncUrlInput");
+  if (urlInp) urlInp.value = getCloudUrl();
+  if (!getCloudUrl()) {
+    setCloudStatus("Data is currently saved locally in this browser. Connect a Google Sheet above to sync across all devices automatically.", "info", "Not Connected", "badge-empty");
+  }
+
   const yearSel = document.getElementById("yearSwitcher");
   const years = Object.keys(store.years).sort();
   yearSel.innerHTML = years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");
@@ -2821,9 +2926,44 @@ document.getElementById("newStudentName").addEventListener("keydown", (e) => {
   }
 });
 
+// Google Sheets Cloud Sync buttons
+document.getElementById("btnCloudSaveUrl").addEventListener("click", async () => {
+  const url = document.getElementById("cloudSyncUrlInput").value.trim();
+  if (!isValidCloudUrl(url)) {
+    setCloudStatus("✕ Invalid URL. Paste the Google Apps Script Web App URL ending in /exec.", "error", "Invalid URL", "badge-blooming");
+    return showToast("Paste a valid Google Apps Script /exec URL.", "error");
+  }
+  localStorage.setItem(CLOUD_URL_KEY, url);
+  showToast("Connected! Checking Google Sheet...", "info");
+  await pullFromCloud(false);
+});
+
+document.getElementById("btnCloudPull").addEventListener("click", async () => {
+  if (!getCloudUrl()) return showToast("Connect a Google Sheet URL first.", "error");
+  if (!confirmDiscardIfDirty()) return;
+  await pullFromCloud(false);
+});
+
+document.getElementById("btnCloudPush").addEventListener("click", async () => {
+  if (!getCloudUrl()) return showToast("Connect a Google Sheet URL first.", "error");
+  await pushToCloud(false);
+});
+
+document.getElementById("btnCloudDisconnect").addEventListener("click", () => {
+  if (!getCloudUrl()) return;
+  if (!confirm("Disconnect Google Sheet sync? Your local data stays safe in this browser.")) return;
+  localStorage.removeItem(CLOUD_URL_KEY);
+  document.getElementById("cloudSyncUrlInput").value = "";
+  setCloudStatus("Disconnected. Data is now saved locally in this browser only.", "info", "Not Connected", "badge-empty");
+  showToast("Disconnected from Google Sheet.", "info");
+});
+
 // Boot
 updateDynamicLabels();
 rebuildSubjectSelect();
 rebuildGradeScopeFilter();
 loadDraftForCurrentST();
 renderEntryTab();
+if (getCloudUrl()) {
+  pullFromCloud(true);
+}
