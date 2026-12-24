@@ -447,15 +447,24 @@ th.col-sno, td.col-sno { width: 52px; font-weight: 600; color: var(--muted); }
   font-size: 13px;
 }
 .excel-table tr.holiday-row td {
-  background: #f3f4f6;
-  color: #4b5563;
+  background: #fef2f2;
+  color: #b91c1c;
   font-style: italic;
+  font-weight: 600;
   font-size: 12px;
   padding: 6px 10px;
 }
 .excel-table tr.holiday-row td.holiday-label {
   text-align: left;
   padding-left: 12px;
+}
+.excel-table tr.special-test-row td {
+  background: #eff6ff;
+  color: #1e40af;
+  font-weight: 600;
+}
+.excel-table tr.special-test-row .sub-meta {
+  color: #1d4ed8;
 }
 .excel-table tr.ab-only-row td {
   background: #fff7ed;
