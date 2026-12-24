@@ -800,8 +800,6 @@ function updateDynamicLabels() {
   document.getElementById("s2ColRising").innerHTML = `Avg Rising<br>Stars (${c.risingMin}–${c.risingMax})`;
   document.getElementById("s2ColShining").innerHTML = `Avg Shining<br>Stars (${c.shiningMin}–${maxM})`;
 
-  const exportBtn = document.getElementById("btnExportJson");
-  if (exportBtn) exportBtn.innerHTML = `<span>Export ${escapeHtml(state.academicYear)}</span>`;
   const shareSubjBtn = document.getElementById("btnShareSubject");
   if (shareSubjBtn) shareSubjBtn.textContent = `Export Subject (${state.academicYear})`;
   const syncBadge = document.getElementById("syncActiveYearBadge");
@@ -2385,12 +2383,6 @@ function confirmExportIfDirty() {
   if (!isDirty) return true;
   return confirm("You have unsaved changes on Marks Entry. Export the last saved data instead?");
 }
-
-document.getElementById("btnExportJson").addEventListener("click", () => {
-  if (!confirmExportIfDirty()) return;
-  downloadJson({ type: "full", version: 3, data: state }, `ssc_${safeSlug(state.academicYear)}_data.json`);
-  showToast("Data exported! You can save or share this file.", "success");
-});
 
 document.getElementById("btnExportAll").addEventListener("click", () => {
   if (!confirmExportIfDirty()) return;
