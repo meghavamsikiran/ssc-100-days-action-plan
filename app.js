@@ -448,8 +448,9 @@ function updateEntryButtons() {
     btnSaveBottom.classList.remove("hidden");
     btnCancelBottom.classList.remove("hidden");
     btnCancelBottom.disabled = !isDirty && !savedHasData;
-    bottomStatus.textContent = isDirty ? "You have unsaved changes." : "Editing marks — click Save when done.";
+    bottomStatus.textContent = isDirty ? "You have unsaved changes." : "Editing date & marks — click Save when done.";
     dateInput.disabled = false;
+    dateInput.removeAttribute("disabled");
   } else {
     badge.className = "badge badge-saved";
     badge.textContent = "Saved";
@@ -459,8 +460,9 @@ function updateEntryButtons() {
     btnEditBottom.classList.remove("hidden");
     btnSaveBottom.classList.add("hidden");
     btnCancelBottom.classList.add("hidden");
-    bottomStatus.textContent = "All changes saved.";
+    bottomStatus.textContent = "All changes saved. Click Edit to change date or marks.";
     dateInput.disabled = true;
+    dateInput.setAttribute("disabled", "disabled");
   }
 }
 
@@ -1225,11 +1227,13 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 });
 
 // Event listeners
-document.getElementById("stDateInput").addEventListener("change", (e) => {
+function handleDateChange(e) {
   draftDate = e.target.value;
   isDirty = true;
   updateEntryButtons();
-});
+}
+document.getElementById("stDateInput").addEventListener("input", handleDateChange);
+document.getElementById("stDateInput").addEventListener("change", handleDateChange);
 
 function handleEditTest() {
   isEditing = true;
@@ -1258,8 +1262,10 @@ function handleSaveTest() {
     return;
   }
 
+  const latestDate = document.getElementById("stDateInput").value || draftDate;
+  draftDate = latestDate;
   state.tests[activeSubject][activeST] = {
-    date: draftDate,
+    date: latestDate,
     marks: cleanedMarks
   };
   saveState();
