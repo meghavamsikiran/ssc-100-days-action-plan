@@ -381,6 +381,7 @@ let activeSubject = state.subjects[0].key;
 let activeST = 1;
 let gradeScope = "all";
 let activeSection = "all"; // Shared section filter ("all" or "A", "B", "C", ...)
+let editingStudentIdx = null; // Inline edit state for Student Roster cards
 
 // Draft editing state
 let isEditing = false;
@@ -634,6 +635,13 @@ function updateDynamicLabels() {
   document.getElementById("s2ColBlooming").innerHTML = `Avg Blooming<br>Stars (0–${c.bloomingMax})`;
   document.getElementById("s2ColRising").innerHTML = `Avg Rising<br>Stars (${c.risingMin}–${c.risingMax})`;
   document.getElementById("s2ColShining").innerHTML = `Avg Shining<br>Stars (${c.shiningMin}–${maxM})`;
+
+  const exportBtn = document.getElementById("btnExportJson");
+  if (exportBtn) exportBtn.innerHTML = `<span>Export ${escapeHtml(state.academicYear)}</span>`;
+  const shareSubjBtn = document.getElementById("btnShareSubject");
+  if (shareSubjBtn) shareSubjBtn.textContent = `Export Subject (${state.academicYear})`;
+  const syncBadge = document.getElementById("syncActiveYearBadge");
+  if (syncBadge) syncBadge.textContent = `Active Year: ${state.academicYear}`;
 }
 
 function confirmDiscardIfDirty() {
@@ -1376,6 +1384,14 @@ function renderSettingsTab() {
   yearSel.innerHTML = years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");
   yearSel.value = store.activeYear;
 
+  const expYearSel = document.getElementById("exportYearSelect");
+  if (expYearSel) {
+    const prevExp = expYearSel.value;
+    expYearSel.innerHTML = years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("")
+      + `<option value="__ALL__">All Years (${years.length})</option>`;
+    expYearSel.value = (prevExp === "__ALL__" || years.includes(prevExp)) ? prevExp : store.activeYear;
+  }
+
   document.getElementById("settingSchoolName").value = state.school.name;
   document.getElementById("settingUdise").value = state.school.udise;
   document.getElementById("settingMaxMarks").value = getMaxMarks();
@@ -1400,14 +1416,26 @@ function renderSettingsTab() {
     const curSec = getStudentSection(idx);
     const secOptions = sections.map((s) => `<option value="${escapeHtml(s)}" ${s === curSec ? "selected" : ""}>${escapeHtml(s)}</option>`).join("");
     const div = document.createElement("div");
-    div.className = "roster-item";
-    div.innerHTML = `
-      <span class="roster-name"><strong>${rowNum + 1}.</strong> ${escapeHtml(name)}</span>
-      <span class="roster-actions">
-        <select class="roster-sec-select" data-sec-idx="${idx}" aria-label="Section for ${escapeHtml(name)}">${secOptions}</select>
-        <button type="button" class="edit-btn" title="Rename student" aria-label="Rename ${escapeHtml(name)}" data-ed="${idx}">&#9998;</button>
-        <button type="button" class="rm-btn" title="Remove student" aria-label="Remove ${escapeHtml(name)}" data-rm="${idx}">&times;</button>
-      </span>`;
+
+    if (editingStudentIdx === idx) {
+      div.className = "roster-item is-editing";
+      div.innerHTML = `
+        <input type="text" class="roster-edit-input" data-edit-name="${idx}" value="${escapeHtml(name)}" maxlength="80" aria-label="Edit name for student ${rowNum + 1}" />
+        <select class="roster-sec-select" data-edit-sec="${idx}" aria-label="Edit section for ${escapeHtml(name)}">${secOptions}</select>
+        <span class="roster-actions">
+          <button type="button" class="btn btn-sm btn-secondary" data-edit-cancel="1">Cancel</button>
+          <button type="button" class="btn btn-sm btn-primary" data-edit-save="${idx}">Save</button>
+        </span>`;
+    } else {
+      div.className = "roster-item";
+      div.innerHTML = `
+        <span class="roster-name"><strong>${rowNum + 1}.</strong> ${escapeHtml(name)}</span>
+        <span class="roster-actions">
+          <select class="roster-sec-select" data-sec-idx="${idx}" aria-label="Section for ${escapeHtml(name)}">${secOptions}</select>
+          <button type="button" class="edit-btn" title="Edit student name or section" aria-label="Edit ${escapeHtml(name)}" data-ed="${idx}">Edit</button>
+          <button type="button" class="rm-btn" title="Remove student" aria-label="Remove ${escapeHtml(name)}" data-rm="${idx}">&times;</button>
+        </span>`;
+    }
     grid.appendChild(div);
   });
 
@@ -1425,18 +1453,49 @@ function renderSettingsTab() {
 
   grid.querySelectorAll("button[data-ed]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const idx = Number(btn.dataset.ed);
-      const next = prompt(`Rename student #${idx + 1}:`, state.students[idx]);
-      if (next === null) return;
-      const trimmed = next.trim();
+      editingStudentIdx = Number(btn.dataset.ed);
+      renderSettingsTab();
+      const inp = grid.querySelector(`input[data-edit-name="${editingStudentIdx}"]`);
+      if (inp) { inp.focus(); inp.select(); }
+    });
+  });
+
+  grid.querySelectorAll("button[data-edit-cancel]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      editingStudentIdx = null;
+      renderSettingsTab();
+    });
+  });
+
+  grid.querySelectorAll("button[data-edit-save]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.editSave);
+      const nameInp = grid.querySelector(`input[data-edit-name="${idx}"]`);
+      const secSel = grid.querySelector(`select[data-edit-sec="${idx}"]`);
+      const trimmed = (nameInp?.value || "").trim();
       if (!trimmed) return showToast("Student name cannot be empty.", "error");
       if (state.students.some((n, i) => i !== idx && n.toLowerCase() === trimmed.toLowerCase())) {
         return showToast(`"${trimmed}" is already in the student list.`, "error");
       }
       state.students[idx] = trimmed;
+      if (secSel) state.studentSections[idx] = secSel.value;
+      editingStudentIdx = null;
       saveState();
+      updateDynamicLabels();
       renderSettingsTab();
-      showToast(`Renamed to "${trimmed}".`, "success");
+      showToast(`Updated "${trimmed}" (Section ${getStudentSection(idx)}).`, "success");
+    });
+  });
+
+  grid.querySelectorAll("input[data-edit-name]").forEach((inp) => {
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        grid.querySelector(`button[data-edit-save="${e.target.dataset.editName}"]`)?.click();
+      } else if (e.key === "Escape") {
+        editingStudentIdx = null;
+        renderSettingsTab();
+      }
     });
   });
 
@@ -2002,8 +2061,16 @@ document.getElementById("btnExportJson").addEventListener("click", () => {
 
 document.getElementById("btnExportAll").addEventListener("click", () => {
   if (!confirmExportIfDirty()) return;
-  downloadJson({ type: "full", version: 3, data: state }, `ssc_${safeSlug(state.academicYear)}_data.json`);
-  showToast("Data exported!", "success");
+  const chosen = document.getElementById("exportYearSelect")?.value || store.activeYear;
+  if (chosen === "__ALL__") {
+    const yearKeys = Object.keys(store.years).sort();
+    downloadJson({ type: "archive", version: 4, activeYear: store.activeYear, years: store.years }, "ssc_all_years_data.json");
+    showToast(`Exported all ${yearKeys.length} academic year(s)!`, "success");
+  } else {
+    const yearData = store.years[chosen] || state;
+    downloadJson({ type: "full", version: 4, academicYear: yearData.academicYear, data: yearData }, `ssc_${safeSlug(yearData.academicYear)}_data.json`);
+    showToast(`Exported Academic Year ${yearData.academicYear}!`, "success");
+  }
 });
 
 document.getElementById("btnShareSubject").addEventListener("click", () => {
@@ -2035,6 +2102,12 @@ document.getElementById("btnImportMerge").addEventListener("click", () => {
     try {
       const parsed = JSON.parse(reader.result);
       if (parsed.type === "subject" && parsed.subject && parsed.tests && typeof parsed.tests === "object") {
+        const fileYear = typeof parsed.academicYear === "string" && parsed.academicYear.trim() ? parsed.academicYear.trim() : null;
+        if (fileYear && fileYear !== state.academicYear) {
+          if (!confirm(`Year mismatch: this file is for Academic Year "${fileYear}", but you are currently viewing "${state.academicYear}". Import ${parsed.subject} into "${state.academicYear}" anyway?`)) {
+            return;
+          }
+        }
         const subj = getSubjects().find((s) => s.key === parsed.subject);
         if (!subj) {
           showImportStatus(`✕ Import failed: Subject "${parsed.subject}" is not configured in ${state.academicYear}. Add it in Subjects first.`, "error");
@@ -2089,6 +2162,27 @@ document.getElementById("btnImportMerge").addEventListener("click", () => {
         const warnText = totalSkipped > 0 ? ` (Warning: ${totalSkipped} invalid mark(s) skipped)` : "";
         showImportStatus(`✓ Success: Imported ${state.academicYear} (${state.students.length} students, ${pluralTests(totalConducted)})${warnText}.`, totalSkipped > 0 ? "info" : "success");
         showToast(`Imported ${state.academicYear}!`, "success");
+      } else if (parsed.type === "archive" && parsed.years && typeof parsed.years === "object") {
+        const yearKeys = Object.keys(parsed.years);
+        if (yearKeys.length === 0) {
+          showImportStatus("✕ Import failed: Archive file has no academic years.", "error");
+          return showToast("Import failed: empty archive.", "error");
+        }
+        yearKeys.forEach((yk) => {
+          const yData = normalizeYearData(parsed.years[yk], yk);
+          store.years[yData.academicYear] = yData;
+        });
+        store.activeYear = store.years[parsed.activeYear] ? parsed.activeYear : yearKeys[0];
+        state = store.years[store.activeYear];
+        saveState();
+        updateDynamicLabels();
+        rebuildSubjectSelect();
+        rebuildGradeScopeFilter();
+        loadDraftForCurrentST();
+        renderSettingsTab();
+        renderEntryTab();
+        showImportStatus(`✓ Success: Imported ${yearKeys.length} academic year(s) (${yearKeys.join(", ")}) from "${file.name}".`, "success");
+        showToast(`Imported ${yearKeys.length} academic year(s)!`, "success");
       } else {
         showImportStatus("✕ Import failed: Unrecognized file format. Use a file exported by this app.", "error");
         showToast("Import failed: unrecognized file format.", "error");
@@ -2217,6 +2311,31 @@ document.getElementById("btnAddSubject").addEventListener("click", () => {
   rebuildSubjectSelect();
   rebuildGradeScopeFilter();
   showToast(`Added subject "${name}" (Max ${maxST} STs).`, "success");
+});
+
+// Wire all Holiday Calendar pickers (DD-MM-YYYY text input + native calendar button)
+document.querySelectorAll("button[data-picker-target]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const picker = document.getElementById(btn.dataset.pickerTarget);
+    if (!picker) return;
+    const displayInp = document.getElementById(picker.dataset.displayTarget);
+    const iso = parseDMYToISO(displayInp?.value || "");
+    if (iso) picker.value = iso;
+    if (typeof picker.showPicker === "function") picker.showPicker();
+    else picker.click();
+  });
+});
+
+document.querySelectorAll("input[type='date'][data-display-target]").forEach((picker) => {
+  const sync = () => {
+    const displayInp = document.getElementById(picker.dataset.displayTarget);
+    if (displayInp && picker.value) {
+      displayInp.value = formatDateDMY(picker.value);
+      displayInp.classList.remove("is-invalid");
+    }
+  };
+  picker.addEventListener("input", sync);
+  picker.addEventListener("change", sync);
 });
 
 document.getElementById("btnAddHoliday").addEventListener("click", () => {
