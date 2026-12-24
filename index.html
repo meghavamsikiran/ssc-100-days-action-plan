@@ -92,6 +92,14 @@
 
         <div id="entryValidationBanner" class="inline-alert inline-alert-error hidden" role="alert"></div>
 
+        <div class="search-bar-row">
+          <div class="search-input-wrap">
+            <input type="text" id="entryStudentSearch" placeholder="Search student name..." aria-label="Search students in Marks Entry" autocomplete="off" />
+            <button type="button" class="search-clear-btn hidden" id="btnClearEntrySearch" aria-label="Clear search">&times;</button>
+          </div>
+          <span class="muted" id="entrySearchCount"></span>
+        </div>
+
         <div class="table-wrap">
           <table class="entry-table">
             <thead>
@@ -158,6 +166,14 @@
         </div>
 
         <div class="stats-grid" id="gradeStatsGrid"></div>
+
+        <div class="search-bar-row">
+          <div class="search-input-wrap">
+            <input type="text" id="gradeStudentSearch" placeholder="Search student name..." aria-label="Search students in Student Grades" autocomplete="off" />
+            <button type="button" class="search-clear-btn hidden" id="btnClearGradeSearch" aria-label="Clear search">&times;</button>
+          </div>
+          <span class="muted" id="gradeSearchCount"></span>
+        </div>
 
         <div class="table-wrap">
           <table class="data-table grades-table">
@@ -408,6 +424,13 @@
             <select id="newStudentSection" class="short-input" aria-label="Section for new student"></select>
             <button class="btn btn-sm btn-primary" id="btnAddStudent">Add</button>
           </div>
+        </div>
+        <div class="search-bar-row">
+          <div class="search-input-wrap">
+            <input type="text" id="rosterStudentSearch" placeholder="Search student name..." aria-label="Search students in Student Roster" autocomplete="off" />
+            <button type="button" class="search-clear-btn hidden" id="btnClearRosterSearch" aria-label="Clear search">&times;</button>
+          </div>
+          <span class="muted" id="rosterSearchCount"></span>
         </div>
         <div class="roster-grid" id="rosterGrid"></div>
       </div>
