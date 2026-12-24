@@ -670,9 +670,9 @@ function updateDynamicLabels() {
     : `Section ${activeSection}`;
   const secText = activeSection === "all" ? (getSections().length > 1 ? ` · ${getSections().length} Sections` : "") : ` · Section ${activeSection}`;
 
-  document.title = `100 Days Action Plan (${state.academicYear}) — ${s.name}`;
+  document.title = `100 Days Action Plan — 10th Class (${state.academicYear}) — ${s.name}`;
   document.getElementById("headerSchoolInfo").textContent =
-    `${s.name} · Academic Year: ${state.academicYear}${secText} · UDISE: ${s.udise} · Strength: ${totalStrength}`;
+    `${s.name} · 10th Class · Academic Year: ${state.academicYear}${secText} · UDISE: ${s.udise} · Strength: ${totalStrength}`;
   document.querySelectorAll('[data-school="year"]').forEach((el) => (el.textContent = state.academicYear));
   document.querySelectorAll('[data-school="section"]').forEach((el) => (el.textContent = secLabel));
   document.querySelectorAll('[data-school="name"]').forEach((el) => (el.textContent = s.name));
@@ -1190,6 +1190,11 @@ function renderSheet1Tab() {
   const secStrength = getFilteredStudentIndices(activeSection).length;
   const th = getHighlightThresholds(secStrength);
 
+  const holidayMap = new Map();
+  (state.holidays || []).forEach((h) => {
+    if (!holidayMap.has(h.date)) holidayMap.set(h.date, h.label);
+  });
+
   tbody.innerHTML = "";
   if (timeline.length === 0) {
     tbody.innerHTML = `<tr><td colspan="10" style="padding:18px;color:#64748b;">No slip tests or holidays entered for ${escapeHtml(state.academicYear)}.</td></tr>`;
@@ -1201,11 +1206,16 @@ function renderSheet1Tab() {
       tr.innerHTML = `<td></td><td>${escapeHtml(formatDateDMY(row.data.date))}</td><td colspan="8" class="holiday-label">${escapeHtml(row.data.label)}</td>`;
     } else {
       const d = row.data;
-      if (!d.isConducted) tr.className = "ab-only-row";
+      const isSpecialOnHoliday = Boolean(d.date && holidayMap.has(d.date));
+      if (isSpecialOnHoliday) tr.className = "special-test-row";
+      else if (!d.isConducted) tr.className = "ab-only-row";
       const dateText = d.date ? formatDateDMY(d.date) : "Date Not Set";
-      const subjLabel = d.isConducted
-        ? `<strong>${escapeHtml(d.subject)}</strong>`
-        : `<strong>${escapeHtml(d.subject)}</strong> <span class="sub-meta">(All AB — excluded from avg)</span>`;
+      const notes = [];
+      if (isSpecialOnHoliday) notes.push(`Special Test on Holiday`);
+      if (!d.isConducted) notes.push(`All AB — excluded from avg`);
+      const subjLabel = notes.length
+        ? `<strong>${escapeHtml(d.subject)}</strong> <span class="sub-meta">(${escapeHtml(notes.join(" · "))})</span>`
+        : `<strong>${escapeHtml(d.subject)}</strong>`;
       tr.innerHTML = `
         <td>${escapeHtml(d.label)}</td>
         <td>${escapeHtml(dateText)}</td>
@@ -1236,7 +1246,7 @@ function renderSheet1Tab() {
     </tr>
   `;
   document.getElementById("sheet1HighlightKey").textContent =
-    `Highlight Key (${activeSection === "all" ? `Strength ${secStrength}` : `Section ${activeSection} Strength ${secStrength}`}): Shaded = High Blooming Stars (≥${th.blooming}) · Underlined = Top Shining Stars (≥${th.shining}) · Bold Absent = ≥${th.absent} students`;
+    `Color Key (${activeSection === "all" ? `Strength ${secStrength}` : `Section ${activeSection} Strength ${secStrength}`}): Red = Holiday/Sunday/2nd Sat · Blue = Special Test on Holiday · Shaded = Blooming Stars (≥${th.blooming}) · Underlined = Shining Stars (≥${th.shining}) · Bold Absent = ≥${th.absent}`;
 }
 
 function renderSheet2Tab() {
@@ -1861,6 +1871,7 @@ async function downloadExcel() {
     }
 
     const timeline = buildCombinedTimeline(secFilter);
+    const holidayDatesSet = new Set((state.holidays || []).map((h) => h.date));
     const startRow = 6;
     timeline.forEach((item, idx) => {
       const rowIdx = startRow + idx;
@@ -1872,17 +1883,18 @@ async function downloadExcel() {
         row.getCell(3).value = item.data.label;
         for (let col = 1; col <= 10; col++) {
           const cell = row.getCell(col);
-          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF3F4F6" } };
-          cell.font = { italic: true, size: 9.5, color: { argb: "FF6B7280" } };
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFEF2F2" } };
+          cell.font = { italic: true, bold: true, size: 9.5, color: { argb: "FFB91C1C" } };
           cell.alignment = { horizontal: col === 3 ? "left" : "center", vertical: "middle", indent: col === 3 ? 1 : 0 };
           cell.border = thinBorder;
         }
         row.height = 18;
       } else {
         const d = item.data;
+        const isSpecialOnHoliday = Boolean(d.date && holidayDatesSet.has(d.date));
         row.getCell(1).value = d.label;
         if (d.date) { row.getCell(2).value = isoToExcelDate(d.date); row.getCell(2).numFmt = "dd-mm-yyyy"; }
-        row.getCell(3).value = d.subject;
+        row.getCell(3).value = isSpecialOnHoliday ? `${d.subject} (Special Test)` : d.subject;
         row.getCell(4).value = { formula: `IF(OR(C${rowIdx}="",LEFT(C${rowIdx},1)="—"),"",$J$2)`, result: d.total };
         row.getCell(5).value = d.completed;
         row.getCell(6).value = d.pending;
@@ -1891,11 +1903,12 @@ async function downloadExcel() {
         row.getCell(9).value = d.rising;
         row.getCell(10).value = d.shining;
 
-        const bg = !d.isConducted ? "FFFFF7ED" : (idx % 2 === 0 ? "FFFFFFFF" : "FFFAFAFA");
+        const bg = isSpecialOnHoliday ? "FFEFF6FF" : (!d.isConducted ? "FFFFF7ED" : (idx % 2 === 0 ? "FFFFFFFF" : "FFFAFAFA"));
+        const txtColor = isSpecialOnHoliday ? "FF1E40AF" : "FF111827";
         for (let col = 1; col <= 10; col++) {
           const cell = row.getCell(col);
           cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } };
-          cell.font = { size: 10, color: { argb: "FF111827" } };
+          cell.font = { size: 10, bold: isSpecialOnHoliday, color: { argb: txtColor } };
           cell.alignment = { horizontal: "center", vertical: "middle" };
           cell.border = thinBorder;
           if (col >= 4) cell.numFmt = "0";
