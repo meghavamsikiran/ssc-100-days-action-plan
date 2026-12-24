@@ -181,6 +181,9 @@ html, body {
   grid-template-columns: 1.3fr 0.85fr 1fr 0.75fr;
 }
 
+.control-group {
+  min-width: 0;
+}
 .control-group label {
   display: block;
   font-size: 12px;
@@ -195,14 +198,32 @@ input[type="date"],
 select,
 textarea {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   padding: 9px 11px;
+  font-family: inherit;
   font-size: 14px;
   color: var(--text);
-  background: #fff;
+  background-color: #fff;
   outline: none;
   transition: border-color 0.15s, box-shadow 0.15s;
+}
+input[type="date"] {
+  display: block;
+  min-height: 40px;
+  line-height: 1.45;
+  font-weight: 400;
+  text-align: left;
+}
+input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
+  min-height: 1.45em;
+}
+input[type="date"]::-webkit-datetime-edit {
+  padding: 0;
+  font-weight: 400;
 }
 input:focus, select:focus, textarea:focus {
   border-color: var(--primary);
@@ -819,13 +840,58 @@ input:read-only {
   box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.12) !important;
 }
 
+.date-field {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+.date-field-compact {
+  width: 158px;
+  flex-shrink: 0;
+}
+.date-placeholder {
+  display: none;
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #64748b;
+  font-size: 14px;
+  font-weight: 400;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.date-field-compact .date-placeholder {
+  left: 9px;
+  font-size: 13px;
+}
 #stDateInput {
   font-weight: 400;
 }
 .compact-date-input {
-  width: 158px !important;
+  width: 100% !important;
+  min-height: 36px;
   padding: 7px 9px !important;
   font-size: 13px !important;
+}
+/* iOS WebKit renders empty native date inputs blank without an icon; normalize border + show placeholder & calendar icon */
+@supports (-webkit-touch-callout: none) {
+  .date-field > input[type="date"] {
+    -webkit-appearance: none;
+    appearance: none;
+    padding-right: 34px !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='18' rx='2' ry='2'/%3E%3Cline x1='16' y1='2' x2='16' y2='6'/%3E%3Cline x1='8' y1='2' x2='8' y2='6'/%3E%3Cline x1='3' y1='10' x2='21' y2='10'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 16px 16px;
+  }
+  .date-field.is-empty > .date-placeholder {
+    display: block;
+  }
+  .date-field > input[type="date"]:disabled + .date-placeholder {
+    opacity: 0.7;
+  }
 }
 .ab-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
@@ -877,6 +943,7 @@ input:read-only {
   .brand p { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .btn { padding: 8px 11px; font-size: 12.5px; }
   .inline-input { width: 100% !important; }
+  .date-field-compact { width: 100%; }
   .nav-tabs-wrap::after {
     content: "";
     position: absolute;

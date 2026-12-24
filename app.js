@@ -1230,7 +1230,9 @@ function renderEntryTab() {
     `Max Marks: ${maxM}${escapeHtml(scaleNote)} · Enter whole marks (0–${maxM}) or tap <strong>AB</strong> for absent. Blank = Pending. Click <strong>Save</strong> to apply changes.`;
   document.getElementById("entryMarksHeader").textContent = `Marks (0–${maxM}) / AB`;
 
-  document.getElementById("stDateInput").value = draftDate || "";
+  const stDateEl = document.getElementById("stDateInput");
+  stDateEl.value = draftDate || "";
+  syncDateFieldState(stDateEl);
   document.getElementById("stProgressText").textContent = `ST-${activeST} of ${subj.maxST}`;
   const secTag = activeSection !== "all" ? ` (Section ${escapeHtml(activeSection)})` : "";
   document.getElementById("entryTableTitle").innerHTML = `${escapeHtml(subj.name)} — ST-${activeST}${secTag} <span id="entryModeBadge" class="badge"></span>`;
@@ -2636,6 +2638,14 @@ if (navTabsEl && navTabsWrapEl) {
   setTimeout(updateTabFade, 0);
 }
 
+function syncDateFieldState(inputEl) {
+  if (!inputEl) return;
+  const wrap = inputEl.closest ? inputEl.closest(".date-field") : null;
+  if (!wrap || !wrap.classList) return;
+  const isEmpty = !inputEl.value && !(inputEl.validity && inputEl.validity.badInput);
+  wrap.classList.toggle("is-empty", isEmpty);
+}
+
 function handleDateChange(e) {
   const input = e.target;
   if (input.validity && input.validity.badInput) {
@@ -2646,6 +2656,7 @@ function handleDateChange(e) {
     draftDate = val;
     draftDateError = val && !isValidISODate(val) ? "Please pick a valid date." : "";
   }
+  syncDateFieldState(input);
   isDirty = true;
   renderDateError();
   renderValidationBanner();
@@ -2653,6 +2664,13 @@ function handleDateChange(e) {
 }
 document.getElementById("stDateInput").addEventListener("input", handleDateChange);
 document.getElementById("stDateInput").addEventListener("change", handleDateChange);
+["newHolidayDate", "genStartDate", "genEndDate"].forEach((id) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const sync = () => syncDateFieldState(el);
+  el.addEventListener("input", sync);
+  el.addEventListener("change", sync);
+});
 
 function handleEditTest() {
   isEditing = true;
@@ -3134,6 +3152,7 @@ document.getElementById("btnAddHoliday").addEventListener("click", () => {
   }
   state.holidays = normalizeHolidays(state.holidays);
   document.getElementById("newHolidayDate").value = "";
+  syncDateFieldState(document.getElementById("newHolidayDate"));
   document.getElementById("newHolidayLabel").value = "";
   saveState();
   renderHolidaysConfig();
@@ -3359,6 +3378,9 @@ updateCloudButtons();
 rebuildSubjectSelect();
 rebuildGradeScopeFilter();
 loadDraftForCurrentST();
+["stDateInput", "newHolidayDate", "genStartDate", "genEndDate"].forEach((id) => {
+  syncDateFieldState(document.getElementById(id));
+});
 const initialTab = (location.hash || "").replace("#", "").toLowerCase() || (safeStorageGet(ACTIVE_TAB_KEY) || "entry").toLowerCase();
 activateTab(initialTab, false);
 if (storeCorruptionWarning) {
