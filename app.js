@@ -1071,7 +1071,7 @@ function renderEntryTab() {
       <td class="col-name">${escapeHtml(studentName)}${secBadge}</td>
       <td>
         <div class="mark-control">
-          <input type="text" class="mark-input ${hasErr ? "is-invalid" : ""}" inputmode="text" placeholder="0–${maxM}"
+          <input type="text" class="mark-input ${hasErr ? "is-invalid" : ""}" inputmode="numeric" pattern="[0-9]*" enterkeyhint="next" placeholder="0–${maxM}"
             aria-label="Marks for ${escapeHtml(studentName)}"
             value="${escapeHtml(rawVal)}" data-idx="${idx}" ${isEditing ? "" : "disabled"} />
           <button type="button" class="ab-btn ${v.valid && v.type === "ab" ? "active" : ""}" data-ab-idx="${idx}"
