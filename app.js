@@ -2077,7 +2077,7 @@ async function downloadExcel() {
         formula: `IF(COUNTIF(E${startRow}:E${lastDataRow},">0")>0,ROUND(AVERAGEIFS(${colL}${startRow}:${colL}${lastDataRow},E${startRow}:E${lastDataRow},">0"),1),"")`,
         result: avgVal(key)
       };
-      ws1.getCell(avgRowIdx, col).numFmt = "0.#";
+      ws1.getCell(avgRowIdx, col).numFmt = "General";
     });
     for (let col = 1; col <= 10; col++) {
       const cell = ws1.getCell(avgRowIdx, col);
@@ -2176,7 +2176,7 @@ async function downloadExcel() {
           formula: `IF(COUNTIFS(${s1Ref}!$C$${startRow}:$C$${lastDataRow},C${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0")>0,ROUND(AVERAGEIFS(${s1Ref}!${colL}$${startRow}:${colL}$${lastDataRow},${s1Ref}!$C$${startRow}:$C$${lastDataRow},C${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0"),1),"")`,
           result: mAvg(key)
         };
-        row.getCell(col).numFmt = "0.#";
+        row.getCell(col).numFmt = "General";
       });
 
       const bg = i % 2 === 0 ? "FFFFFFFF" : "FFFAFAFA";
@@ -2203,7 +2203,7 @@ async function downloadExcel() {
         formula: `IF(COUNTIF(${s1Ref}!E${startRow}:E${lastDataRow},">0")>0,ROUND(AVERAGEIFS(${s1Ref}!${colL}${startRow}:${colL}${lastDataRow},${s1Ref}!E${startRow}:E${lastDataRow},">0"),1),"")`,
         result: avgVal(key)
       };
-      sumRow.getCell(col).numFmt = "0.#";
+      sumRow.getCell(col).numFmt = "General";
     });
     for (let col = 1; col <= 10; col++) {
       const cell = sumRow.getCell(col);
