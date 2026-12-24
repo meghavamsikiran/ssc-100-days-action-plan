@@ -1047,11 +1047,16 @@ function renderEntryTab() {
 
     const pctText = v.valid && v.type === "num" ? formatPct((v.value / maxM) * 100) : "—";
     let catHtml = `<span class="badge badge-empty">—</span>`;
-    if (hasErr) catHtml = `<span class="badge badge-blooming">Invalid</span>`;
-    else if (v.valid && v.type === "ab") catHtml = `<span class="badge badge-ab">Absent</span>`;
-    else if (v.valid && v.type === "num") {
+    let gradeHtml = `<span class="badge badge-empty">—</span>`;
+    if (hasErr) {
+      catHtml = `<span class="badge badge-blooming">Invalid</span>`;
+    } else if (v.valid && v.type === "ab") {
+      catHtml = `<span class="badge badge-ab">Absent</span>`;
+      gradeHtml = `<span class="badge badge-ab">AB</span>`;
+    } else if (v.valid && v.type === "num") {
       const cat = getTestCategory(v.value);
       catHtml = `<span class="badge ${cat.cls}">${escapeHtml(cat.label)}</span>`;
+      gradeHtml = `<span class="badge ${overall.badgeCls}">${escapeHtml(overall.grade)}</span>`;
     }
 
     const tr = document.createElement("tr");
@@ -1069,7 +1074,7 @@ function renderEntryTab() {
       </td>
       <td class="cell-pct">${pctText}</td>
       <td class="cell-cat">${catHtml}</td>
-      <td class="cell-grade"><span class="badge ${overall.badgeCls}">${escapeHtml(overall.grade)}</span></td>
+      <td class="cell-grade">${gradeHtml}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -1104,6 +1109,20 @@ function renderEntryTab() {
       updateRowAndDraftStats(idx, e.target.closest("tr"));
       updateEntryButtons();
       renderValidationBanner();
+    });
+
+    // Keyboard navigation: ArrowDown / Enter -> next student, ArrowUp -> previous student
+    inp.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
+      const inputs = Array.from(tbody.querySelectorAll(".mark-input:not(:disabled)"));
+      const curPos = inputs.indexOf(e.target);
+      if (curPos === -1) return;
+      const nextPos = e.key === "ArrowUp" ? curPos - 1 : curPos + 1;
+      if (nextPos >= 0 && nextPos < inputs.length) {
+        e.preventDefault();
+        inputs[nextPos].focus();
+        inputs[nextPos].select();
+      }
     });
   });
 
@@ -1145,14 +1164,19 @@ function updateRowAndDraftStats(idx, tr) {
     v.valid && v.type === "num" ? formatPct((v.value / maxM) * 100) : "—";
 
   let catHtml = `<span class="badge badge-empty">—</span>`;
-  if (hasErr) catHtml = `<span class="badge badge-blooming">Invalid</span>`;
-  else if (v.valid && v.type === "ab") catHtml = `<span class="badge badge-ab">Absent</span>`;
-  else if (v.valid && v.type === "num") {
+  let gradeHtml = `<span class="badge badge-empty">—</span>`;
+  if (hasErr) {
+    catHtml = `<span class="badge badge-blooming">Invalid</span>`;
+  } else if (v.valid && v.type === "ab") {
+    catHtml = `<span class="badge badge-ab">Absent</span>`;
+    gradeHtml = `<span class="badge badge-ab">AB</span>`;
+  } else if (v.valid && v.type === "num") {
     const cat = getTestCategory(v.value);
     catHtml = `<span class="badge ${cat.cls}">${escapeHtml(cat.label)}</span>`;
+    gradeHtml = `<span class="badge ${overall.badgeCls}">${escapeHtml(overall.grade)}</span>`;
   }
   tr.querySelector(".cell-cat").innerHTML = catHtml;
-  tr.querySelector(".cell-grade").innerHTML = `<span class="badge ${overall.badgeCls}">${escapeHtml(overall.grade)}</span>`;
+  tr.querySelector(".cell-grade").innerHTML = gradeHtml;
 
   renderStatsGrid(computeDraftStats(activeSection));
 }
