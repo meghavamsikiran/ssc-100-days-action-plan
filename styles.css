@@ -796,7 +796,7 @@ input:read-only {
 }
 
 #stDateInput {
-  font-weight: 600;
+  font-weight: 400;
 }
 .compact-date-input {
   width: 158px !important;
