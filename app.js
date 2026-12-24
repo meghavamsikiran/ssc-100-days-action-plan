@@ -192,11 +192,15 @@ function formatAvg(val) {
 function formatPct(pct) {
   if (pct === null || pct === undefined || Number.isNaN(pct)) return "—";
   const rounded = Math.round(pct * 10) / 10;
-  // Never round up onto a grade boundary (35/45/60/80) when strictly below it
-  for (const th of [35, 45, 60, 80]) {
+  // Never round up onto 35/60 when strictly below, or down onto 45/80 when strictly above
+  for (const th of [35, 60]) {
     if (pct < th && rounded >= th) {
-      const two = Math.floor(pct * 100) / 100;
-      return `${two.toFixed(2)}%`;
+      return `${(Math.floor(pct * 100 + 1e-9) / 100).toFixed(2)}%`;
+    }
+  }
+  for (const th of [45, 80]) {
+    if (pct > th && rounded <= th) {
+      return `${(Math.ceil(pct * 100 - 1e-9) / 100).toFixed(2)}%`;
     }
   }
   return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
@@ -672,10 +676,24 @@ function applyIncomingCloudStore(json) {
   if (activeTab === "settings") renderSettingsTab();
 }
 
+const TYPING_GUARD_IDS = new Set([
+  "schoolNotesInput", "newStudentName", "settingSchoolName", "settingUdise",
+  "settingMaxMarks", "newSubjectName", "newSubjectShort", "newHolidayDate", "newHolidayLabel"
+]);
+
+function updateCloudButtons() {
+  const disconnected = !getCloudUrl();
+  const pullBtn = document.getElementById("btnCloudPull");
+  const pushBtn = document.getElementById("btnCloudPush");
+  if (pullBtn) pullBtn.disabled = disconnected;
+  if (pushBtn) pushBtn.disabled = disconnected;
+}
+
 async function pullFromCloud(silent = false) {
   const url = getCloudUrl();
   if (!url) return false;
-  if (silent && (isDirty || editingStudentIdx !== null)) {
+  const activeId = document.activeElement?.id || "";
+  if (silent && (isDirty || editingStudentIdx !== null || TYPING_GUARD_IDS.has(activeId))) {
     setCloudStatus("Editing in progress — cloud refresh paused to protect unsaved changes.", "info", "Connected", "badge-b");
     return false;
   }
@@ -774,7 +792,10 @@ function validateAcademicYearLabel(label) {
   const startY = Number(m[1]);
   const endShort = Number(m[2]);
   const expectedEndShort = (startY + 1) % 100;
-  if (startY < 2020 || startY > 2099 || endShort !== expectedEndShort) {
+  if (startY < 2020 || startY > 2099) {
+    return { valid: false, error: `Academic year "${trimmed}" is out of range. Use 2020-21 through 2099-00.` };
+  }
+  if (endShort !== expectedEndShort) {
     return { valid: false, error: `Invalid academic year "${trimmed}". Example: ${startY}-${String(expectedEndShort).padStart(2, "0")}.` };
   }
   return { valid: true, value: trimmed };
@@ -1967,8 +1988,7 @@ function getActiveSchoolProfileIndex() {
 function renderSettingsTab() {
   const urlInp = document.getElementById("cloudSyncUrlInput");
   if (urlInp) urlInp.value = getCloudUrl();
-  const pullBtn = document.getElementById("btnCloudPull");
-  if (pullBtn) pullBtn.disabled = !getCloudUrl();
+  updateCloudButtons();
   if (!getCloudUrl()) {
     setCloudStatus("Data is currently saved locally in this browser. Connect a Google Sheet below under Advanced Sync Settings to sync across all devices automatically.", "info", "Not Connected", "badge-empty");
   }
@@ -2884,13 +2904,13 @@ document.getElementById("yearSwitcher").addEventListener("change", (e) => {
 
 ["entrySectionFilter", "gradeSectionFilter", "sheet1SectionFilter", "sheet2SectionFilter", "rosterSectionFilter"].forEach((id) => {
   document.getElementById(id).addEventListener("change", (e) => {
-    if (id === "entrySectionFilter" && !confirmDiscardIfDirty()) {
+    if (!confirmDiscardIfDirty()) {
       e.target.value = activeSection;
       return;
     }
     activeSection = e.target.value;
     if (id === "rosterSectionFilter") editingStudentIdx = null;
-    if (id === "entrySectionFilter") loadDraftForCurrentST();
+    loadDraftForCurrentST();
     updateDynamicLabels();
     if (id === "entrySectionFilter") renderEntryTab();
     if (id === "gradeSectionFilter") renderGradesTab();
@@ -3347,12 +3367,14 @@ document.getElementById("btnCloudSaveUrl").addEventListener("click", async () =>
       }
       safeStorageSet(CLOUD_URL_KEY, url);
       applyIncomingCloudStore(json);
+      updateCloudButtons();
       const t = new Date().toLocaleTimeString();
       setCloudStatus(`✓ Connected & synced from Google Sheet at ${t}.`, "success", "Connected", "badge-saved");
       showToast("Connected & loaded data from Google Sheet!", "success");
     } else {
       safeStorageSet(CLOUD_URL_KEY, url);
       setLastSyncedUpdatedAt(json.updatedAt || "");
+      updateCloudButtons();
       setCloudStatus("Connected to Google Sheet (sheet is empty). Click 'Push to Sheet' to upload your current data.", "info", "Connected", "badge-b");
       showToast("Connected! Sheet is empty — click Push to Sheet to upload.", "info");
     }
@@ -3378,9 +3400,8 @@ document.getElementById("btnCloudDisconnect").addEventListener("click", () => {
   if (!confirm("Disconnect Google Sheet sync? Your local data stays safe in this browser.")) return;
   clearTimeout(cloudPushTimer);
   cloudPushTimer = null;
-  const pullBtn = document.getElementById("btnCloudPull");
-  if (pullBtn) pullBtn.disabled = true;
   safeStorageSet(CLOUD_URL_KEY, "__DISCONNECTED__");
+  updateCloudButtons();
   document.getElementById("cloudSyncUrlInput").value = "";
   setCloudStatus("Disconnected. Data is now saved locally in this browser only.", "info", "Not Connected", "badge-empty");
   showToast("Disconnected from Google Sheet.", "info");
