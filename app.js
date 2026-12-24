@@ -864,7 +864,6 @@ function renderEntryTab() {
   const subj = getSubjects().find((x) => x.key === activeSubject);
   const maxM = getMaxMarks();
   const showSecBadge = getSections().length > 1;
-  const visibleIndices = getFilteredStudentIndices(activeSection);
 
   document.getElementById("stDateInput").value = draftDate || "";
   document.getElementById("stDateDisplay").value = formatDateDMY(draftDate || "");
