@@ -382,6 +382,7 @@ let state = store.years[store.activeYear];
 let activeSubject = state.subjects[0].key;
 let activeST = 1;
 let gradeScope = "all";
+let gradeSubject = "all"; // "all" or subject key
 let activeSection = "all"; // Shared section filter ("all" or "A", "B", "C", ...)
 let editingStudentIdx = null; // Inline edit state for Student Roster cards
 let entrySearch = "";
@@ -818,6 +819,16 @@ function rebuildSubjectSelect() {
   sel.value = activeSubject;
 }
 
+function rebuildGradeSubjectFilter() {
+  const sel = document.getElementById("gradeSubjectFilter");
+  if (!sel) return;
+  const subjects = getSubjects();
+  sel.innerHTML = `<option value="all">All Subjects</option>` +
+    subjects.map((s) => `<option value="${escapeHtml(s.key)}">${escapeHtml(s.name)}</option>`).join("");
+  if (gradeSubject !== "all" && !subjects.some((s) => s.key === gradeSubject)) gradeSubject = "all";
+  sel.value = gradeSubject;
+}
+
 function rebuildGradeScopeFilter() {
   const sel = document.getElementById("gradeScopeFilter");
   const maxST = getMaxPlannedSTOfAnySubject();
@@ -1149,8 +1160,12 @@ function updateRowAndDraftStats(idx, tr) {
 // ---------- Tab 2: Student Grades ----------
 function renderGradesTab() {
   rebuildGradeScopeFilter();
+  rebuildGradeSubjectFilter();
   rebuildSectionFilters();
-  const subjects = getSubjects();
+  const allSubjects = getSubjects();
+  const subjects = gradeSubject === "all"
+    ? allSubjects
+    : allSubjects.filter((s) => s.key === gradeSubject);
   const showSecCol = getSections().length > 1;
   const allSecIndices = getFilteredStudentIndices(activeSection);
   const visibleIndices = filterIndicesBySearch(allSecIndices, gradeSearch);
@@ -2856,6 +2871,11 @@ document.getElementById("btnClearHolidays").addEventListener("click", () => {
   saveState();
   renderHolidaysConfig();
   showToast("Holidays cleared.", "info");
+});
+
+document.getElementById("gradeSubjectFilter").addEventListener("change", (e) => {
+  gradeSubject = e.target.value;
+  renderGradesTab();
 });
 
 document.getElementById("gradeScopeFilter").addEventListener("change", (e) => {
