@@ -3,6 +3,29 @@
 
 const SHEET_NAME = "AppData";
 const CHUNK_SIZE = 45000;
+const MAX_PAYLOAD_CHARS = 5000000;
+
+function isPlainObject(val) {
+  return val !== null && typeof val === "object" && !Array.isArray(val);
+}
+
+function validateStorePayload(parsed) {
+  if (!isPlainObject(parsed)) {
+    throw new Error("Invalid payload: expected a JSON object");
+  }
+  if (!isPlainObject(parsed.years)) {
+    throw new Error("Invalid payload: missing 'years' object");
+  }
+  const yearKeys = Object.keys(parsed.years);
+  if (yearKeys.length === 0) {
+    throw new Error("Invalid payload: 'years' must contain at least one academic year");
+  }
+  for (let i = 0; i < yearKeys.length; i++) {
+    if (!isPlainObject(parsed.years[yearKeys[i]])) {
+      throw new Error("Invalid payload: year entry '" + yearKeys[i] + "' must be an object");
+    }
+  }
+}
 
 function getOrCreateSheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -11,7 +34,7 @@ function getOrCreateSheet() {
     sheet = ss.insertSheet(SHEET_NAME);
     sheet.getRange("A1").setValue("Updated At");
     sheet.getRange("B1").setValue("Chunk Count");
-    sheet.getRange("A2").setValue("");
+    sheet.getRange("A2").setNumberFormat("@").setValue("");
     sheet.getRange("B2").setValue(0);
   }
   return sheet;
@@ -22,7 +45,8 @@ function doGet() {
   try {
     lock.waitLock(10000);
     const sheet = getOrCreateSheet();
-    const updatedAt = sheet.getRange("A2").getValue() || "";
+    const rawUpdatedAt = sheet.getRange("A2").getValue();
+    const updatedAt = rawUpdatedAt instanceof Date ? rawUpdatedAt.toISOString() : String(rawUpdatedAt || "");
     const count = Number(sheet.getRange("B2").getValue()) || 0;
     if (count === 0) {
       return ContentService.createTextOutput(JSON.stringify({ ok: true, empty: true, updatedAt: updatedAt }))
@@ -45,9 +69,12 @@ function doPost(e) {
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(15000);
-    const raw = e && e.postData && e.postData.contents ? e.postData.contents : "";
+    const raw = e && e.postData && e.postData.contents ? String(e.postData.contents) : "";
     if (!raw) throw new Error("Empty request body");
-    JSON.parse(raw);
+    if (raw.length > MAX_PAYLOAD_CHARS) throw new Error("Payload exceeds maximum allowed size");
+
+    const parsed = JSON.parse(raw);
+    validateStorePayload(parsed);
 
     const sheet = getOrCreateSheet();
     const chunks = [];
@@ -55,16 +82,22 @@ function doPost(e) {
       chunks.push([raw.slice(i, i + CHUNK_SIZE)]);
     }
 
-    const lastRow = sheet.getLastRow();
-    if (lastRow >= 3) {
-      sheet.getRange(3, 1, lastRow - 2, 1).clearContent();
-    }
-    if (chunks.length > 0) {
-      sheet.getRange(3, 1, chunks.length, 1).setValues(chunks);
-    }
+    const prevLastRow = sheet.getLastRow();
+    // Write new chunks as plain text first so old data stays intact if setValues fails,
+    // and chunks starting with '=', '+', '-', or '@' are never parsed as formulas.
+    const dataRange = sheet.getRange(3, 1, chunks.length, 1);
+    dataRange.setNumberFormat("@");
+    dataRange.setValues(chunks);
+
     const now = new Date().toISOString();
-    sheet.getRange("A2").setValue(now);
-    sheet.getRange("B2").setValue(chunks.length);
+    sheet.getRange("A2").setNumberFormat("@");
+    sheet.getRange("A2:B2").setValues([[now, chunks.length]]);
+
+    // Only clear stale trailing rows after the new data and chunk count are safely saved.
+    const newEndRow = 2 + chunks.length;
+    if (prevLastRow > newEndRow) {
+      sheet.getRange(newEndRow + 1, 1, prevLastRow - newEndRow, 1).clearContent();
+    }
 
     return ContentService.createTextOutput(JSON.stringify({ ok: true, updatedAt: now }))
       .setMimeType(ContentService.MimeType.JSON);
