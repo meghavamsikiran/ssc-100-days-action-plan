@@ -414,6 +414,38 @@ function ensureValidActiveSelection() {
   }
 }
 
+function parseAcademicYearBounds(yearLabel) {
+  const m = String(yearLabel || "").match(/^(\d{4})-(\d{2})$/);
+  if (!m) return null;
+  const startY = Number(m[1]);
+  const endY = Math.floor(startY / 100) * 100 + Number(m[2]);
+  if (endY !== startY + 1) return null;
+  return {
+    startISO: `${startY}-04-01`,
+    endISO: `${endY}-05-31`
+  };
+}
+
+function validateAcademicYearLabel(label) {
+  const trimmed = String(label || "").trim();
+  if (!trimmed) return { valid: false, error: "Academic year cannot be empty." };
+  const m = trimmed.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return { valid: false, error: "Use format YYYY-YY (for example: 2027-28)." };
+  const startY = Number(m[1]);
+  const endShort = Number(m[2]);
+  const expectedEndShort = (startY + 1) % 100;
+  if (startY < 2020 || startY > 2099 || endShort !== expectedEndShort) {
+    return { valid: false, error: `Invalid academic year "${trimmed}". Example: ${startY}-${String(expectedEndShort).padStart(2, "0")}.` };
+  }
+  return { valid: true, value: trimmed };
+}
+
+function isDateWithinAcademicYear(iso, yearLabel) {
+  const bounds = parseAcademicYearBounds(yearLabel);
+  if (!bounds || !isValidISODate(iso)) return true;
+  return iso >= bounds.startISO && iso <= bounds.endISO;
+}
+
 function rebuildSectionFilters() {
   const sections = getSections();
   if (activeSection !== "all" && !sections.includes(activeSection)) activeSection = "all";
@@ -624,14 +656,26 @@ function updateDynamicLabels() {
   const s = state.school;
   const totalStrength = state.students.length;
   const filteredStrength = getFilteredStudentIndices(activeSection).length;
+  const secLabel = activeSection === "all"
+    ? (getSections().length > 1 ? `All Sections (${getSections().length})` : "Section A")
+    : `Section ${activeSection}`;
   const secText = activeSection === "all" ? (getSections().length > 1 ? ` · ${getSections().length} Sections` : "") : ` · Section ${activeSection}`;
 
   document.title = `100 Days Action Plan (${state.academicYear}) — ${s.name}`;
   document.getElementById("headerSchoolInfo").textContent =
     `${s.name} · Academic Year: ${state.academicYear}${secText} · UDISE: ${s.udise} · Strength: ${totalStrength}`;
+  document.querySelectorAll('[data-school="year"]').forEach((el) => (el.textContent = state.academicYear));
+  document.querySelectorAll('[data-school="section"]').forEach((el) => (el.textContent = secLabel));
   document.querySelectorAll('[data-school="name"]').forEach((el) => (el.textContent = s.name));
   document.querySelectorAll('[data-school="udise"]').forEach((el) => (el.textContent = s.udise));
   document.querySelectorAll('[data-school="strength"]').forEach((el) => (el.textContent = activeSection === "all" ? totalStrength : `${filteredStrength} (Sec ${activeSection})`));
+
+  const headerYearSel = document.getElementById("headerYearSelect");
+  if (headerYearSel) {
+    const years = Object.keys(store.years).sort();
+    headerYearSel.innerHTML = years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");
+    headerYearSel.value = store.activeYear;
+  }
 
   document.getElementById("entryTableSubtitle").innerHTML =
     `Max Marks: ${maxM} · Enter whole marks (0–${maxM}) or tap <strong>AB</strong> for absent. Blank = Pending. Click <strong>Save</strong> to apply changes.`;
@@ -842,8 +886,19 @@ function renderEntryTab() {
   tbody.innerHTML = "";
   if (visibleIndices.length === 0) {
     tbody.innerHTML = `<tr><td colspan="6" style="padding:18px;color:#64748b;">No students mapped to Section ${escapeHtml(activeSection)} yet. Go to <strong>Settings &amp; Sync → Student Roster</strong> to assign students.</td></tr>`;
+    document.getElementById("btnEditTest").disabled = true;
+    document.getElementById("btnSaveTest").disabled = true;
+    document.getElementById("btnClearTest").disabled = true;
+    document.getElementById("btnEditTestBottom").disabled = true;
+    document.getElementById("btnSaveTestBottom").disabled = true;
+    document.getElementById("stDateDisplay").disabled = true;
+    document.getElementById("btnOpenCalendar").disabled = true;
     return;
   }
+  ["btnEditTest", "btnSaveTest", "btnEditTestBottom", "btnSaveTestBottom"].forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) b.disabled = false;
+  });
   visibleIndices.forEach((idx, rowNum) => {
     const studentName = state.students[idx];
     const secBadge = showSecBadge ? ` <span class="sec-badge">${escapeHtml(getStudentSection(idx))}</span>` : "";
@@ -1661,10 +1716,10 @@ async function downloadExcel() {
     ws1.getRow(1).height = 26;
 
     ws1.mergeCells("A2:B2");
-    ws1.getCell("A2").value = "NAME OF THE SCHOOL:";
+    ws1.getCell("A2").value = `SCHOOL (${state.academicYear}):`;
     ws1.getCell("A2").font = { bold: true, size: 10 };
     ws1.mergeCells("C2:E2");
-    ws1.getCell("C2").value = state.school.name;
+    ws1.getCell("C2").value = secFilter === "all" ? state.school.name : `${state.school.name} — Sec ${secFilter}`;
     ws1.getCell("C2").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
     ws1.getCell("C2").font = { bold: true, size: 10 };
     ws1.getCell("F2").value = "UDISE NO:";
@@ -1830,7 +1885,7 @@ async function downloadExcel() {
     ws2.getRow(1).height = 26;
 
     ws2.mergeCells("A2:B2");
-    ws2.getCell("A2").value = "NAME OF THE SCHOOL:";
+    ws2.getCell("A2").value = `SCHOOL (${state.academicYear}):`;
     ws2.getCell("A2").font = { bold: true, size: 10 };
     ws2.mergeCells("C2:E2");
     ws2.getCell("C2").value = { formula: `IF('1. Daily Slip Test Log'!C2="","",'1. Daily Slip Test Log'!C2)`, result: state.school.name };
@@ -2067,6 +2122,11 @@ function handleSaveTest() {
     return;
   }
 
+  if (draftDate && !isDateWithinAcademicYear(draftDate, state.academicYear)) {
+    const ok = confirm(`Date ${formatDateDMY(draftDate)} is outside Academic Year ${state.academicYear}. Save it under ${state.academicYear} anyway?`);
+    if (!ok) return;
+  }
+
   state.tests[activeSubject][activeST] = { date: draftDate, marks: cleanedMarks };
   saveState();
   loadDraftForCurrentST();
@@ -2249,21 +2309,41 @@ document.getElementById("btnImportMerge").addEventListener("click", () => {
   reader.readAsText(file);
 });
 
-// Academic Year Switcher & + New Year
-document.getElementById("yearSwitcher").addEventListener("change", (e) => {
-  if (!confirmDiscardIfDirty()) { e.target.value = store.activeYear; return; }
-  store.activeYear = e.target.value;
+function switchActiveYear(nextYearKey) {
+  if (!store.years[nextYearKey]) return;
+  if (!confirmDiscardIfDirty()) {
+    updateDynamicLabels();
+    const ys = document.getElementById("yearSwitcher");
+    if (ys) ys.value = store.activeYear;
+    return;
+  }
+  store.activeYear = nextYearKey;
   state = store.years[store.activeYear];
   activeST = 1;
   gradeScope = "all";
+  editingStudentIdx = null;
   ensureValidActiveSelection();
   saveState();
   updateDynamicLabels();
   rebuildSubjectSelect();
   rebuildGradeScopeFilter();
   loadDraftForCurrentST();
-  renderSettingsTab();
+  const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab || "entry";
+  if (activeTab === "entry") renderEntryTab();
+  if (activeTab === "grades") renderGradesTab();
+  if (activeTab === "sheet1") renderSheet1Tab();
+  if (activeTab === "sheet2") renderSheet2Tab();
+  if (activeTab === "settings") renderSettingsTab();
   showToast(`Switched to Academic Year ${state.academicYear}.`, "info");
+}
+
+document.getElementById("headerYearSelect").addEventListener("change", (e) => {
+  switchActiveYear(e.target.value);
+});
+
+// Academic Year Switcher & + New Year
+document.getElementById("yearSwitcher").addEventListener("change", (e) => {
+  switchActiveYear(e.target.value);
 });
 
 ["entrySectionFilter", "gradeSectionFilter", "sheet1SectionFilter", "sheet2SectionFilter", "rosterSectionFilter"].forEach((id) => {
@@ -2295,10 +2375,11 @@ document.getElementById("btnNewYear").addEventListener("click", () => {
     const y = Number(m[1]) + 1;
     return `${y}-${String((y + 1) % 100).padStart(2, "0")}`;
   })();
-  const yearLabel = prompt("Enter new Academic Year label (e.g., 2027-28):", suggestion);
+  const yearLabel = prompt("Enter new Academic Year (format YYYY-YY, e.g., 2027-28):", suggestion);
   if (yearLabel === null) return;
-  const trimmed = yearLabel.trim();
-  if (!trimmed) return showToast("Academic year cannot be empty.", "error");
+  const vYear = validateAcademicYearLabel(yearLabel);
+  if (!vYear.valid) return showToast(vYear.error, "error");
+  const trimmed = vYear.value;
   if (store.years[trimmed]) return showToast(`Academic year "${trimmed}" already exists.`, "error");
 
   const copiedSubjects = cloneObj(state.subjects);
@@ -2397,7 +2478,13 @@ document.getElementById("btnAddHoliday").addEventListener("click", () => {
   const iso = parseDMYToISO(dateRaw);
   if (!iso) return showToast("Enter holiday date as DD-MM-YYYY.", "error");
   if (!label) return showToast("Enter a holiday label.", "error");
+  if (!isDateWithinAcademicYear(iso, state.academicYear)) {
+    if (!confirm(`Holiday date ${formatDateDMY(iso)} is outside Academic Year ${state.academicYear}. Add it anyway?`)) return;
+  }
   const formattedLabel = label.startsWith("—") ? label : `— ${label.toUpperCase()} —`;
+  if (state.holidays.some((h) => h.date === iso && h.label.toLowerCase() === formattedLabel.toLowerCase())) {
+    return showToast("That holiday is already added for this date.", "error");
+  }
   state.holidays.push({ date: iso, label: formattedLabel });
   state.holidays = normalizeHolidays(state.holidays);
   document.getElementById("newHolidayDate").value = "";
