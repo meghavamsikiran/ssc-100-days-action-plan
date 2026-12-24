@@ -489,7 +489,8 @@ th.col-sno, td.col-sno { width: 52px; font-weight: 600; color: var(--muted); }
   border-color: #bfdbfe;
 }
 
-.mark-input:disabled {
+.mark-input:disabled,
+input[type="date"]:disabled {
   background: #f1f5f9;
   color: #334155;
   border-color: #e2e8f0;
