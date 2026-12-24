@@ -274,13 +274,23 @@
         </div>
 
         <div class="panel-card">
-          <h2>Import &amp; Export Data</h2>
-          <p class="muted">Teachers can enter their own subject at home, tap <strong>Export Subject</strong>, and send the small JSON file on WhatsApp. Use <strong>Import</strong> here to add it without overwriting other subjects.</p>
+          <div class="card-header" style="margin-bottom:6px;">
+            <h2>Import &amp; Export Data</h2>
+            <span class="badge badge-b" id="syncActiveYearBadge">Year: 2026-27</span>
+          </div>
+          <p class="muted">Choose a year to export, or import a teacher's subject JSON or full year backup. Subject files check Academic Year automatically.</p>
           <div class="form-stack">
-            <input type="file" id="importFileInput" accept=".json,application/json" />
+            <label>Export Academic Year
+              <div class="btn-row" style="width:100%;">
+                <select id="exportYearSelect" style="flex:1;"></select>
+                <button class="btn btn-secondary" id="btnExportAll">Export Data</button>
+              </div>
+            </label>
+            <label>Import JSON File (Subject, Single Year, or All Years)
+              <input type="file" id="importFileInput" accept=".json,application/json" />
+            </label>
             <div class="btn-row">
               <button class="btn btn-primary" id="btnImportMerge">Import</button>
-              <button class="btn btn-secondary" id="btnExportAll">Export Data</button>
             </div>
             <div id="importStatusBanner" class="inline-alert hidden" role="status" aria-live="polite"></div>
           </div>
@@ -323,15 +333,27 @@
             <p class="muted">Shown in Sheet 1: Daily Log for the active academic year. Add festivals or auto-generate weekends for any new year.</p>
           </div>
           <div class="btn-row">
-            <input type="text" id="newHolidayDate" placeholder="DD-MM-YYYY" maxlength="10" class="short-date-input" />
+            <div class="date-input-wrap compact-date-wrap">
+              <input type="text" id="newHolidayDate" placeholder="DD-MM-YYYY" maxlength="10" inputmode="numeric" autocomplete="off" />
+              <button type="button" class="date-cal-btn" data-picker-target="newHolidayDatePicker" title="Pick holiday date" aria-label="Pick holiday date">📅</button>
+              <input type="date" id="newHolidayDatePicker" class="hidden-date-picker" data-display-target="newHolidayDate" tabindex="-1" aria-hidden="true" />
+            </div>
             <input type="text" id="newHolidayLabel" placeholder="Holiday name..." class="inline-input" maxlength="60" />
             <button class="btn btn-sm btn-primary" id="btnAddHoliday">Add</button>
           </div>
         </div>
         <div class="holiday-gen-bar">
           <span class="muted">Auto-fill weekends (Sundays &amp; 2nd Saturdays):</span>
-          <input type="text" id="genStartDate" placeholder="Start DD-MM-YYYY" maxlength="10" class="short-date-input" />
-          <input type="text" id="genEndDate" placeholder="End DD-MM-YYYY" maxlength="10" class="short-date-input" />
+          <div class="date-input-wrap compact-date-wrap">
+            <input type="text" id="genStartDate" placeholder="Start DD-MM-YYYY" maxlength="10" inputmode="numeric" autocomplete="off" />
+            <button type="button" class="date-cal-btn" data-picker-target="genStartDatePicker" title="Pick start date" aria-label="Pick start date">📅</button>
+            <input type="date" id="genStartDatePicker" class="hidden-date-picker" data-display-target="genStartDate" tabindex="-1" aria-hidden="true" />
+          </div>
+          <div class="date-input-wrap compact-date-wrap">
+            <input type="text" id="genEndDate" placeholder="End DD-MM-YYYY" maxlength="10" inputmode="numeric" autocomplete="off" />
+            <button type="button" class="date-cal-btn" data-picker-target="genEndDatePicker" title="Pick end date" aria-label="Pick end date">📅</button>
+            <input type="date" id="genEndDatePicker" class="hidden-date-picker" data-display-target="genEndDate" tabindex="-1" aria-hidden="true" />
+          </div>
           <button type="button" class="btn btn-sm btn-secondary" id="btnGenWeekends">Generate Weekends</button>
           <button type="button" class="btn btn-sm btn-danger-ghost" id="btnClearHolidays">Clear Holidays</button>
         </div>
