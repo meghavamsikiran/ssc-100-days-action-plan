@@ -47,8 +47,12 @@
           <select id="subjectSelect"></select>
         </div>
         <div class="control-group">
-          <label for="stDateInput">Date of Test</label>
-          <input type="date" id="stDateInput" />
+          <label for="stDateDisplay">Date of Test (DD-MM-YYYY)</label>
+          <div class="date-input-wrap">
+            <input type="text" id="stDateDisplay" placeholder="DD-MM-YYYY" maxlength="10" inputmode="numeric" />
+            <button type="button" class="date-cal-btn" id="btnOpenCalendar" title="Pick date from calendar" aria-label="Pick date from calendar">📅</button>
+            <input type="date" id="stDateInput" class="hidden-date-picker" tabindex="-1" aria-hidden="true" />
+          </div>
         </div>
         <div class="control-group st-summary-chip">
           <span class="chip-label">Slip Test Progress</span>
