@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SSC 2027 — 100 Days Action Plan | ZPHS Madugula</title>
+  <title>100 Days Action Plan — Slip Test Tracker</title>
   <link rel="stylesheet" href="styles.css" />
   <!-- ExcelJS for richly formatted .xlsx export with real Excel formulas -->
-  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" defer></script>
 </head>
 <body>
   <header class="app-header">
     <div class="header-inner">
       <div class="brand">
-        <div class="brand-badge">100</div>
+        <div class="brand-badge" aria-hidden="true">100</div>
         <div>
           <h1>100 Days Action Plan</h1>
-          <p id="headerSchoolInfo">ZPHS Madugula · UDISE: 28170301007 · Strength: 19</p>
+          <p id="headerSchoolInfo">Loading school details...</p>
         </div>
       </div>
       <div class="header-actions">
@@ -23,24 +23,26 @@
           <span>Export Data</span>
         </button>
         <button class="btn btn-primary" id="btnDownloadExcel">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span>Download Excel</span>
         </button>
       </div>
     </div>
 
-    <nav class="nav-tabs" role="tablist">
-      <button class="tab-btn active" data-tab="entry" role="tab">Marks Entry</button>
-      <button class="tab-btn" data-tab="grades" role="tab">Student Grades</button>
-      <button class="tab-btn" data-tab="sheet1" role="tab">Sheet 1: Daily Log</button>
-      <button class="tab-btn" data-tab="sheet2" role="tab">Sheet 2: Subject Analysis</button>
-      <button class="tab-btn" data-tab="settings" role="tab">Settings &amp; Sync</button>
-    </nav>
+    <div class="nav-tabs-wrap">
+      <nav class="nav-tabs" role="tablist" aria-label="Main sections">
+        <button class="tab-btn active" id="tabbtn-entry" data-tab="entry" role="tab" aria-selected="true" aria-controls="tab-entry">Marks Entry</button>
+        <button class="tab-btn" id="tabbtn-grades" data-tab="grades" role="tab" aria-selected="false" aria-controls="tab-grades">Student Grades</button>
+        <button class="tab-btn" id="tabbtn-sheet1" data-tab="sheet1" role="tab" aria-selected="false" aria-controls="tab-sheet1">Sheet 1: Daily Log</button>
+        <button class="tab-btn" id="tabbtn-sheet2" data-tab="sheet2" role="tab" aria-selected="false" aria-controls="tab-sheet2">Sheet 2: Subject Analysis</button>
+        <button class="tab-btn" id="tabbtn-settings" data-tab="settings" role="tab" aria-selected="false" aria-controls="tab-settings">Settings &amp; Sync</button>
+      </nav>
+    </div>
   </header>
 
   <main class="container">
     <!-- TAB 1: MARKS ENTRY -->
-    <section id="tab-entry" class="tab-panel active">
+    <section id="tab-entry" class="tab-panel active" role="tabpanel" aria-labelledby="tabbtn-entry">
       <div class="panel-card controls-card">
         <div class="control-group">
           <label for="subjectSelect">Subject</label>
@@ -49,10 +51,11 @@
         <div class="control-group">
           <label for="stDateDisplay">Date of Test (DD-MM-YYYY)</label>
           <div class="date-input-wrap">
-            <input type="text" id="stDateDisplay" placeholder="DD-MM-YYYY" maxlength="10" inputmode="numeric" />
+            <input type="text" id="stDateDisplay" placeholder="DD-MM-YYYY" maxlength="10" inputmode="numeric" autocomplete="off" />
             <button type="button" class="date-cal-btn" id="btnOpenCalendar" title="Pick date from calendar" aria-label="Pick date from calendar">📅</button>
             <input type="date" id="stDateInput" class="hidden-date-picker" tabindex="-1" aria-hidden="true" />
           </div>
+          <span class="field-error hidden" id="stDateError"></span>
         </div>
         <div class="control-group st-summary-chip">
           <span class="chip-label">Slip Test Progress</span>
@@ -60,15 +63,15 @@
         </div>
       </div>
 
-      <div class="st-pills" id="stPills"></div>
+      <div class="st-pills" id="stPills" role="group" aria-label="Select Slip Test"></div>
 
       <div class="stats-grid" id="entryStatsGrid"></div>
 
       <div class="panel-card">
         <div class="card-header">
           <div>
-            <h2 id="entryTableTitle">TELUGU — S.T - 1 <span id="entryModeBadge" class="badge badge-empty"></span></h2>
-            <p class="muted">Max Marks: 20 · Enter marks (0–20) or tap <strong>AB</strong> for absent. Blank = Pending. Click <strong>Save</strong> to apply changes.</p>
+            <h2 id="entryTableTitle">TELUGU — ST-1 <span id="entryModeBadge" class="badge badge-empty"></span></h2>
+            <p class="muted" id="entryTableSubtitle">Max Marks: 20 · Enter whole marks (0–20) or tap <strong>AB</strong> for absent. Blank = Pending. Click <strong>Save</strong> to apply changes.</p>
           </div>
           <div class="card-header-actions" id="entryActionsBar">
             <button class="btn btn-sm btn-primary hidden" id="btnEditTest">Edit</button>
@@ -79,7 +82,7 @@
           </div>
         </div>
 
-        <div id="entryValidationBanner" class="inline-alert inline-alert-error hidden"></div>
+        <div id="entryValidationBanner" class="inline-alert inline-alert-error hidden" role="alert"></div>
 
         <div class="table-wrap">
           <table class="entry-table">
@@ -87,7 +90,7 @@
               <tr>
                 <th class="col-sno">S.No</th>
                 <th class="col-name">Name of Student</th>
-                <th class="col-marks">Marks (0–20) / AB</th>
+                <th class="col-marks" id="entryMarksHeader">Marks (0–20) / AB</th>
                 <th class="col-pct">%</th>
                 <th class="col-cat">Test Category</th>
                 <th class="col-grade">Overall Grade</th>
@@ -109,7 +112,7 @@
     </section>
 
     <!-- TAB 2: STUDENT GRADES (IMAGE 3 CRITERIA) -->
-    <section id="tab-grades" class="tab-panel">
+    <section id="tab-grades" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-grades">
       <div class="panel-card">
         <div class="card-header">
           <div>
@@ -119,15 +122,6 @@
           <div class="card-header-actions">
             <select id="gradeScopeFilter" class="scope-select" aria-label="Filter grades by Slip Test">
               <option value="all">Overall (All STs)</option>
-              <option value="1">S.T - 1</option>
-              <option value="2">S.T - 2</option>
-              <option value="3">S.T - 3</option>
-              <option value="4">S.T - 4</option>
-              <option value="5">S.T - 5</option>
-              <option value="6">S.T - 6</option>
-              <option value="7">S.T - 7</option>
-              <option value="8">S.T - 8</option>
-              <option value="9">S.T - 9</option>
             </select>
             <button class="btn btn-sm btn-secondary" id="btnToggleCriteria">Show Grade Rules</button>
           </div>
@@ -151,28 +145,14 @@
               <tr><td><span class="badge badge-d5">D-5</span></td><td>Passed in every subject (35% or above), with one or more subjects from 35% to below 45%</td></tr>
             </tbody>
           </table>
+          <p class="muted" style="margin-top:8px;">Note: <strong>AB</strong> (absent) and pending entries are excluded from percentage calculation. When a subject is not planned for a selected ST (e.g., BIO ST-6 to ST-9), it displays <strong>N/A</strong>.</p>
         </div>
 
         <div class="stats-grid" id="gradeStatsGrid"></div>
 
         <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>S.No</th>
-                <th class="left">Name of Student</th>
-                <th>TEL</th>
-                <th>HIN</th>
-                <th>ENG</th>
-                <th>MAT</th>
-                <th>PHY</th>
-                <th>BIO</th>
-                <th>SOC</th>
-                <th>Lowest %</th>
-                <th>Grade</th>
-                <th>Category</th>
-              </tr>
-            </thead>
+          <table class="data-table grades-table">
+            <thead id="gradesTableHead"></thead>
             <tbody id="gradesTableBody"></tbody>
           </table>
         </div>
@@ -180,22 +160,22 @@
     </section>
 
     <!-- TAB 3: SHEET 1 PREVIEW (NO STUDENT NAMES) -->
-    <section id="tab-sheet1" class="tab-panel">
+    <section id="tab-sheet1" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-sheet1">
       <div class="panel-card">
         <div class="card-header">
           <div>
-            <h2>Sheet 1: 1. Daily Slip Test Log (Preview)</h2>
-            <p class="muted">Student names are intentionally excluded. This exact data exports to the Excel workbook.</p>
+            <h2>Sheet 1: Daily Slip Test Log</h2>
+            <p class="muted">Student names are excluded. Tests with 0 completed students (all AB) are shown as logs but excluded from averages.</p>
           </div>
-          <button class="btn btn-sm btn-primary" onclick="downloadExcel()">Download .xlsx</button>
+          <button class="btn btn-sm btn-primary" id="btnDownloadExcelS1">Download .xlsx</button>
         </div>
         <div class="excel-banner">
-          <span><strong>School:</strong> <span data-school="name">ZPHS Madugula</span></span>
-          <span><strong>UDISE:</strong> <span data-school="udise">28170301007</span></span>
-          <span><strong>Strength:</strong> <span data-school="strength">19</span></span>
+          <span><strong>School:</strong> <span data-school="name"></span></span>
+          <span><strong>UDISE:</strong> <span data-school="udise"></span></span>
+          <span><strong>Strength:</strong> <span data-school="strength"></span></span>
         </div>
         <div class="table-wrap">
-          <table class="excel-table">
+          <table class="excel-table sheet1-table">
             <thead>
               <tr>
                 <th>Slip Test<br>(ST)</th>
@@ -205,27 +185,28 @@
                 <th>Completed<br>Students</th>
                 <th>Pending<br>Students</th>
                 <th>Absent</th>
-                <th>Blooming Stars<br>(0–9 Marks)</th>
-                <th>Raising Stars<br>(10–16 Marks)</th>
-                <th>Shining Stars<br>(17–20 Marks)</th>
+                <th id="s1ColBlooming">Blooming Stars<br>(0–9 Marks)</th>
+                <th id="s1ColRising">Rising Stars<br>(10–16 Marks)</th>
+                <th id="s1ColShining">Shining Stars<br>(17–20 Marks)</th>
               </tr>
             </thead>
             <tbody id="sheet1Body"></tbody>
             <tfoot id="sheet1Foot"></tfoot>
           </table>
         </div>
+        <p class="muted" id="sheet1HighlightKey" style="margin-top:8px;"></p>
       </div>
     </section>
 
     <!-- TAB 4: SHEET 2 PREVIEW -->
-    <section id="tab-sheet2" class="tab-panel">
+    <section id="tab-sheet2" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-sheet2">
       <div class="panel-card">
         <div class="card-header">
           <div>
-            <h2>Sheet 2: 2. Subject-Wise Analysis (Preview)</h2>
-            <p class="muted">Auto-calculated averages from Sheet 1. Exported with live Excel formulas (COUNTIFS / AVERAGEIFS).</p>
+            <h2>Sheet 2: Subject-Wise Analysis</h2>
+            <p class="muted">Auto-calculated averages from Sheet 1 (tests with at least 1 completed student). Exported with live Excel formulas (COUNTIFS / AVERAGEIFS).</p>
           </div>
-          <button class="btn btn-sm btn-primary" onclick="downloadExcel()">Download .xlsx</button>
+          <button class="btn btn-sm btn-primary" id="btnDownloadExcelS2">Download .xlsx</button>
         </div>
         <div class="table-wrap">
           <table class="excel-table">
@@ -239,9 +220,9 @@
                 <th>Avg<br>Completed</th>
                 <th>Avg<br>Pending</th>
                 <th>Avg<br>Absent</th>
-                <th>Avg Blooming<br>Stars (0–9)</th>
-                <th>Avg Raising<br>Stars (10–16)</th>
-                <th>Avg Shining<br>Stars (17–20)</th>
+                <th id="s2ColBlooming">Avg Blooming<br>Stars (0–9)</th>
+                <th id="s2ColRising">Avg Rising<br>Stars (10–16)</th>
+                <th id="s2ColShining">Avg Shining<br>Stars (17–20)</th>
               </tr>
             </thead>
             <tbody id="sheet2Body"></tbody>
@@ -256,24 +237,36 @@
     </section>
 
     <!-- TAB 5: SETTINGS & SYNC -->
-    <section id="tab-settings" class="tab-panel">
+    <section id="tab-settings" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-settings">
+      <div class="inline-alert inline-alert-info" style="margin-bottom:14px;">
+        Data is currently saved locally in this browser. Use <strong>Export Data</strong> regularly to keep a backup copy, and use <strong>Export Subject</strong> / <strong>Import</strong> to combine subjects from different teachers.
+      </div>
       <div class="two-col">
         <div class="panel-card">
-          <h2>School Details</h2>
-          <p class="muted">These appear at the top of both Excel sheets.</p>
+          <h2>School &amp; Academic Year</h2>
+          <p class="muted">Switch years anytime without losing past records. Appears at the top of both Excel sheets.</p>
           <div class="form-stack">
-            <label>School Name <input type="text" id="settingSchoolName" /></label>
-            <label>UDISE Number <input type="text" id="settingUdise" /></label>
-            <label>Total Strength (auto-synced with student list) <input type="number" id="settingStrength" min="1" max="200" readonly /></label>
-            <button class="btn btn-primary" id="btnSaveSchool">Save School Details</button>
+            <label>Active Academic Year
+              <div class="btn-row" style="width:100%;">
+                <select id="yearSwitcher" style="flex:1;"></select>
+                <button type="button" class="btn btn-sm btn-secondary" id="btnNewYear">+ New Year</button>
+              </div>
+            </label>
+            <label>School Name <input type="text" id="settingSchoolName" maxlength="100" /></label>
+            <label>UDISE Number <input type="text" id="settingUdise" maxlength="30" /></label>
+            <div class="two-col-tight">
+              <label>Max Marks per ST <input type="number" id="settingMaxMarks" min="5" max="100" /></label>
+              <label>Total Strength (auto) <input type="number" id="settingStrength" readonly /></label>
+            </div>
+            <button class="btn btn-primary" id="btnSaveSchool">Save Settings</button>
           </div>
         </div>
 
         <div class="panel-card">
           <h2>Import &amp; Export Data</h2>
-          <p class="muted">Teachers can enter their own subject at home, tap <strong>Export Subject</strong>, and send the small `.json` file on WhatsApp. Use <strong>Import</strong> here to add it without overwriting other subjects.</p>
+          <p class="muted">Teachers can enter their own subject at home, tap <strong>Export Subject</strong>, and send the small JSON file on WhatsApp. Use <strong>Import</strong> here to add it without overwriting other subjects.</p>
           <div class="form-stack">
-            <input type="file" id="importFileInput" accept=".json" />
+            <input type="file" id="importFileInput" accept=".json,application/json" />
             <div class="btn-row">
               <button class="btn btn-primary" id="btnImportMerge">Import</button>
               <button class="btn btn-secondary" id="btnExportAll">Export Data</button>
@@ -286,11 +279,62 @@
       <div class="panel-card">
         <div class="card-header">
           <div>
-            <h2>Student Roster (<span id="rosterCount">19</span> Students)</h2>
+            <h2>Subjects &amp; Slip Test Limits (<span id="subjectCount">0</span> Subjects · <span id="totalPlannedST">0</span> Total STs)</h2>
+            <p class="muted">Increase or decrease max Slip Tests per subject anytime, or add new subjects for future academic years.</p>
+          </div>
+          <div class="btn-row">
+            <input type="text" id="newSubjectName" placeholder="Subject name..." class="inline-input" maxlength="40" />
+            <input type="text" id="newSubjectShort" placeholder="Code (e.g. SAN)" class="short-input" maxlength="5" />
+            <input type="number" id="newSubjectMaxST" value="6" min="1" max="25" class="short-input" aria-label="Max Slip Tests" />
+            <button class="btn btn-sm btn-primary" id="btnAddSubject">Add Subject</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="config-table">
+            <thead>
+              <tr>
+                <th class="left">Subject Name</th>
+                <th>Code</th>
+                <th>Max Slip Tests</th>
+                <th>Conducted</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="subjectsConfigBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="card-header">
+          <div>
+            <h2>Holiday Calendar (<span id="holidayCount">0</span> Days)</h2>
+            <p class="muted">Shown in Sheet 1: Daily Log for the active academic year. Add festivals or auto-generate weekends for any new year.</p>
+          </div>
+          <div class="btn-row">
+            <input type="text" id="newHolidayDate" placeholder="DD-MM-YYYY" maxlength="10" class="short-date-input" />
+            <input type="text" id="newHolidayLabel" placeholder="Holiday name..." class="inline-input" maxlength="60" />
+            <button class="btn btn-sm btn-primary" id="btnAddHoliday">Add</button>
+          </div>
+        </div>
+        <div class="holiday-gen-bar">
+          <span class="muted">Auto-fill weekends (Sundays &amp; 2nd Saturdays):</span>
+          <input type="text" id="genStartDate" placeholder="Start DD-MM-YYYY" maxlength="10" class="short-date-input" />
+          <input type="text" id="genEndDate" placeholder="End DD-MM-YYYY" maxlength="10" class="short-date-input" />
+          <button type="button" class="btn btn-sm btn-secondary" id="btnGenWeekends">Generate Weekends</button>
+          <button type="button" class="btn btn-sm btn-danger-ghost" id="btnClearHolidays">Clear Holidays</button>
+        </div>
+        <div class="holiday-list" id="holidayList"></div>
+      </div>
+
+      <div class="panel-card">
+        <div class="card-header">
+          <div>
+            <h2>Student Roster (<span id="rosterCount">0</span> Students)</h2>
             <p class="muted">Names are shown only to teachers in the web form — never included in the downloaded Excel sheets.</p>
           </div>
           <div class="btn-row">
-            <input type="text" id="newStudentName" placeholder="Add student name..." class="inline-input" />
+            <input type="text" id="newStudentName" placeholder="Add student name..." class="inline-input" maxlength="80" />
             <button class="btn btn-sm btn-primary" id="btnAddStudent">Add</button>
           </div>
         </div>
@@ -299,7 +343,7 @@
     </section>
   </main>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   <script src="app.js"></script>
 </body>
 </html>
