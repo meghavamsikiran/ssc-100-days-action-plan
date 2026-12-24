@@ -1442,6 +1442,34 @@ function renderSectionsConfig() {
   });
 }
 
+function ensureSchoolsDirectory() {
+  if (!Array.isArray(store.schools) || store.schools.length === 0) {
+    store.schools = [{
+      id: "sch_" + Date.now(),
+      name: state.school?.name || "ZPHS Madugula",
+      udise: state.school?.udise || "28170301007"
+    }];
+  }
+  // Ensure active year's school exists in directory
+  const exists = store.schools.some(
+    (s) => s.name === state.school?.name && s.udise === state.school?.udise
+  );
+  if (!exists && state.school?.name) {
+    store.schools.push({
+      id: "sch_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+      name: state.school.name,
+      udise: state.school.udise || ""
+    });
+  }
+  return store.schools;
+}
+
+function getActiveSchoolProfileIndex() {
+  const list = ensureSchoolsDirectory();
+  const idx = list.findIndex((s) => s.name === state.school.name && s.udise === state.school.udise);
+  return idx >= 0 ? idx : 0;
+}
+
 function renderSettingsTab() {
   const yearSel = document.getElementById("yearSwitcher");
   const years = Object.keys(store.years).sort();
@@ -1459,6 +1487,19 @@ function renderSettingsTab() {
     expYearSel.innerHTML = years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("")
       + `<option value="__ALL__">All Years (${years.length})</option>`;
     expYearSel.value = (prevExp === "__ALL__" || years.includes(prevExp)) ? prevExp : store.activeYear;
+  }
+
+  const schList = ensureSchoolsDirectory();
+  const schSel = document.getElementById("schoolProfileSelect");
+  if (schSel) {
+    const activeIdx = getActiveSchoolProfileIndex();
+    schSel.innerHTML = schList.map((sc, i) => `<option value="${i}">${escapeHtml(sc.name)} (${escapeHtml(sc.udise)})</option>`).join("");
+    schSel.value = String(activeIdx);
+  }
+  const delSchBtn = document.getElementById("btnDeleteSchool");
+  if (delSchBtn) {
+    delSchBtn.disabled = schList.length <= 1;
+    delSchBtn.title = schList.length <= 1 ? "Keep at least 1 saved school" : "Delete selected school profile";
   }
 
   document.getElementById("settingSchoolName").value = state.school.name;
@@ -2462,6 +2503,53 @@ document.getElementById("btnNewYear").addEventListener("click", () => {
   showToast(`Created ${trimmed}! Your ${Object.keys(store.years).length - 1} previous year(s) are safely preserved.`, "success");
 });
 
+document.getElementById("schoolProfileSelect").addEventListener("change", (e) => {
+  const list = ensureSchoolsDirectory();
+  const sc = list[Number(e.target.value)];
+  if (!sc) return;
+  state.school = { name: sc.name, udise: sc.udise };
+  saveState();
+  updateDynamicLabels();
+  renderSettingsTab();
+  showToast(`Switched school to "${sc.name}" (${sc.udise}).`, "success");
+});
+
+document.getElementById("btnAddSchool").addEventListener("click", () => {
+  const nameRaw = prompt("Enter new School Name:");
+  if (nameRaw === null) return;
+  const name = nameRaw.trim();
+  if (!name) return showToast("School name cannot be empty.", "error");
+  const udiseRaw = prompt(`Enter UDISE Number for "${name}":`);
+  if (udiseRaw === null) return;
+  const udise = udiseRaw.trim();
+  if (!udise) return showToast("UDISE number cannot be empty.", "error");
+  const list = ensureSchoolsDirectory();
+  if (list.some((s) => s.udise.toLowerCase() === udise.toLowerCase())) {
+    return showToast(`A school with UDISE "${udise}" is already saved.`, "error");
+  }
+  list.push({ id: "sch_" + Date.now(), name, udise });
+  state.school = { name, udise };
+  saveState();
+  updateDynamicLabels();
+  renderSettingsTab();
+  showToast(`Added and selected "${name}" (${udise}).`, "success");
+});
+
+document.getElementById("btnDeleteSchool").addEventListener("click", () => {
+  const list = ensureSchoolsDirectory();
+  if (list.length <= 1) return showToast("Keep at least 1 saved school.", "error");
+  const idx = getActiveSchoolProfileIndex();
+  const target = list[idx];
+  if (!confirm(`Delete school profile "${target.name}" (${target.udise})?`)) return;
+  list.splice(idx, 1);
+  const next = list[0];
+  state.school = { name: next.name, udise: next.udise };
+  saveState();
+  updateDynamicLabels();
+  renderSettingsTab();
+  showToast(`Deleted "${target.name}". Switched to "${next.name}".`, "success");
+});
+
 document.getElementById("btnSaveSchool").addEventListener("click", () => {
   const name = document.getElementById("settingSchoolName").value.trim();
   const udise = document.getElementById("settingUdise").value.trim();
@@ -2469,13 +2557,22 @@ document.getElementById("btnSaveSchool").addEventListener("click", () => {
   if (!name) return showToast("School name cannot be empty.", "error");
   if (!udise) return showToast("UDISE number cannot be empty.", "error");
   if (Number.isNaN(maxM) || maxM < 5 || maxM > 100) return showToast("Max Marks must be between 5 and 100.", "error");
+  const list = ensureSchoolsDirectory();
+  const activeIdx = getActiveSchoolProfileIndex();
+  if (list.some((s, i) => i !== activeIdx && s.udise.toLowerCase() === udise.toLowerCase())) {
+    return showToast(`Another saved school already uses UDISE "${udise}".`, "error");
+  }
+  if (list[activeIdx]) {
+    list[activeIdx].name = name;
+    list[activeIdx].udise = udise;
+  }
   state.school.name = name;
   state.school.udise = udise;
   state.maxMarks = maxM;
   saveState();
   updateDynamicLabels();
-  renderSubjectsConfig();
-  showToast("Settings saved!", "success");
+  renderSettingsTab();
+  showToast("School & settings saved!", "success");
 });
 
 document.getElementById("btnAddSubject").addEventListener("click", () => {
