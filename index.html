@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SSC 2027 — 100 Days Action Plan | ZPHS Madugula</title>
+  <link rel="stylesheet" href="styles.css" />
+  <!-- ExcelJS for richly formatted .xlsx export with real Excel formulas -->
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-badge">100</div>
+        <div>
+          <h1>100 Days Action Plan</h1>
+          <p id="headerSchoolInfo">ZPHS Madugula · UDISE: 28170301007 · Strength: 19</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="btn btn-secondary" id="btnExportJson" title="Export all data to save or share">
+          <span>Export Data</span>
+        </button>
+        <button class="btn btn-primary" id="btnDownloadExcel">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Download Excel</span>
+        </button>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" role="tablist">
+      <button class="tab-btn active" data-tab="entry" role="tab">Marks Entry</button>
+      <button class="tab-btn" data-tab="grades" role="tab">Student Grades</button>
+      <button class="tab-btn" data-tab="sheet1" role="tab">Sheet 1: Daily Log</button>
+      <button class="tab-btn" data-tab="sheet2" role="tab">Sheet 2: Subject Analysis</button>
+      <button class="tab-btn" data-tab="settings" role="tab">Settings &amp; Sync</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: MARKS ENTRY -->
+    <section id="tab-entry" class="tab-panel active">
+      <div class="panel-card controls-card">
+        <div class="control-group">
+          <label for="subjectSelect">Subject</label>
+          <select id="subjectSelect"></select>
+        </div>
+        <div class="control-group">
+          <label for="stDateInput">Date of Test</label>
+          <input type="date" id="stDateInput" />
+        </div>
+        <div class="control-group st-summary-chip">
+          <span class="chip-label">Slip Test Progress</span>
+          <span class="chip-value" id="stProgressText">ST-1 of 9</span>
+        </div>
+      </div>
+
+      <div class="st-pills" id="stPills"></div>
+
+      <div class="stats-grid" id="entryStatsGrid"></div>
+
+      <div class="panel-card">
+        <div class="card-header">
+          <div>
+            <h2 id="entryTableTitle">TELUGU — S.T - 1 <span id="entryModeBadge" class="badge badge-empty"></span></h2>
+            <p class="muted">Max Marks: 20 · Enter marks (0–20) or tap <strong>AB</strong> for absent. Blank = Pending. Click <strong>Save</strong> to apply changes.</p>
+          </div>
+          <div class="card-header-actions" id="entryActionsBar">
+            <button class="btn btn-sm btn-primary hidden" id="btnEditTest">Edit Marks</button>
+            <button class="btn btn-sm btn-primary hidden" id="btnSaveTest">Save</button>
+            <button class="btn btn-sm btn-secondary hidden" id="btnCancelTest">Cancel</button>
+            <button class="btn btn-sm btn-secondary" id="btnShareSubject">Export Subject</button>
+            <button class="btn btn-sm btn-danger-ghost" id="btnClearTest">Clear ST</button>
+          </div>
+        </div>
+
+        <div id="entryValidationBanner" class="inline-alert inline-alert-error hidden"></div>
+
+        <div class="table-wrap">
+          <table class="entry-table">
+            <thead>
+              <tr>
+                <th class="col-sno">S.No</th>
+                <th class="col-name">Name of Student</th>
+                <th class="col-marks">Marks (0–20) / AB</th>
+                <th class="col-pct">%</th>
+                <th class="col-cat">Test Category</th>
+                <th class="col-grade">Overall Grade</th>
+              </tr>
+            </thead>
+            <tbody id="entryTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="bottom-actions-bar" id="entryBottomActionsBar">
+          <span class="muted" id="entryBottomStatus"></span>
+          <div class="card-header-actions">
+            <button class="btn btn-sm btn-primary hidden" id="btnEditTestBottom">Edit Marks</button>
+            <button class="btn btn-sm btn-secondary hidden" id="btnCancelTestBottom">Cancel</button>
+            <button class="btn btn-sm btn-primary hidden" id="btnSaveTestBottom">Save</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: STUDENT GRADES (IMAGE 3 CRITERIA) -->
+    <section id="tab-grades" class="tab-panel">
+      <div class="panel-card">
+        <div class="card-header">
+          <div>
+            <h2>Class X Student Categorisation &amp; Grades</h2>
+            <p class="muted" id="gradesSubtitle">Calculated from each student's lowest subject percentage across conducted slip tests.</p>
+          </div>
+          <div class="card-header-actions">
+            <select id="gradeScopeFilter" class="scope-select" aria-label="Filter grades by Slip Test">
+              <option value="all">Overall (All STs)</option>
+              <option value="1">S.T - 1</option>
+              <option value="2">S.T - 2</option>
+              <option value="3">S.T - 3</option>
+              <option value="4">S.T - 4</option>
+              <option value="5">S.T - 5</option>
+              <option value="6">S.T - 6</option>
+              <option value="7">S.T - 7</option>
+              <option value="8">S.T - 8</option>
+              <option value="9">S.T - 9</option>
+            </select>
+            <button class="btn btn-sm btn-secondary" id="btnToggleCriteria">Show Grade Rules</button>
+          </div>
+        </div>
+
+        <div id="gradesScopeBanner" class="inline-alert inline-alert-info hidden"></div>
+
+        <div id="criteriaBox" class="criteria-box hidden">
+          <table class="criteria-table">
+            <thead>
+              <tr><th>Category</th><th>Grade</th><th>Criteria (Based on Lowest Subject %)</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Shining Stars</strong></td><td><span class="badge badge-a">A</span></td><td>All subjects 80% or above</td></tr>
+              <tr><td rowspan="2"><strong>Rising Stars</strong></td><td><span class="badge badge-b">B</span></td><td>All subjects 60% or above, with one or more subjects below 80%</td></tr>
+              <tr><td><span class="badge badge-c">C</span></td><td>All subjects 45% or above, with one or more subjects below 60%</td></tr>
+              <tr><td rowspan="5"><strong>Blooming Stars</strong></td><td><span class="badge badge-d">D-1</span></td><td>Failed (&lt;35%) in <strong>one</strong> subject</td></tr>
+              <tr><td><span class="badge badge-d">D-2</span></td><td>Failed (&lt;35%) in <strong>two</strong> subjects</td></tr>
+              <tr><td><span class="badge badge-d">D-3</span></td><td>Failed (&lt;35%) in <strong>three</strong> subjects</td></tr>
+              <tr><td><span class="badge badge-d">D-4</span></td><td>Failed (&lt;35%) in <strong>four or more</strong> subjects</td></tr>
+              <tr><td><span class="badge badge-d5">D-5</span></td><td>Passed in every subject (35% or above), with one or more subjects from 35% to below 45%</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="stats-grid" id="gradeStatsGrid"></div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>S.No</th>
+                <th class="left">Name of Student</th>
+                <th>TEL</th>
+                <th>HIN</th>
+                <th>ENG</th>
+                <th>MAT</th>
+                <th>PHY</th>
+                <th>BIO</th>
+                <th>SOC</th>
+                <th>Lowest %</th>
+                <th>Grade</th>
+                <th>Category</th>
+              </tr>
+            </thead>
+            <tbody id="gradesTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SHEET 1 PREVIEW (NO STUDENT NAMES) -->
+    <section id="tab-sheet1" class="tab-panel">
+      <div class="panel-card">
+        <div class="card-header">
+          <div>
+            <h2>Sheet 1: 1. Daily Slip Test Log (Preview)</h2>
+            <p class="muted">Student names are intentionally excluded. This exact data exports to the Excel workbook.</p>
+          </div>
+          <button class="btn btn-sm btn-primary" onclick="downloadExcel()">Download .xlsx</button>
+        </div>
+        <div class="excel-banner">
+          <span><strong>School:</strong> <span data-school="name">ZPHS Madugula</span></span>
+          <span><strong>UDISE:</strong> <span data-school="udise">28170301007</span></span>
+          <span><strong>Strength:</strong> <span data-school="strength">19</span></span>
+        </div>
+        <div class="table-wrap">
+          <table class="excel-table">
+            <thead>
+              <tr>
+                <th>Slip Test<br>(ST)</th>
+                <th>Date of Test</th>
+                <th>Subject</th>
+                <th>Total<br>Students</th>
+                <th>Completed<br>Students</th>
+                <th>Pending<br>Students</th>
+                <th>Absent</th>
+                <th>Blooming Stars<br>(0–9 Marks)</th>
+                <th>Raising Stars<br>(10–16 Marks)</th>
+                <th>Shining Stars<br>(17–20 Marks)</th>
+              </tr>
+            </thead>
+            <tbody id="sheet1Body"></tbody>
+            <tfoot id="sheet1Foot"></tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SHEET 2 PREVIEW -->
+    <section id="tab-sheet2" class="tab-panel">
+      <div class="panel-card">
+        <div class="card-header">
+          <div>
+            <h2>Sheet 2: 2. Subject-Wise Analysis (Preview)</h2>
+            <p class="muted">Auto-calculated averages from Sheet 1. Exported with live Excel formulas (COUNTIFS / AVERAGEIFS).</p>
+          </div>
+          <button class="btn btn-sm btn-primary" onclick="downloadExcel()">Download .xlsx</button>
+        </div>
+        <div class="table-wrap">
+          <table class="excel-table">
+            <thead>
+              <tr>
+                <th>S.No</th>
+                <th>Tests<br>Conducted</th>
+                <th>Max<br>Planned</th>
+                <th class="left">Subject</th>
+                <th>Avg Total<br>Students</th>
+                <th>Avg<br>Completed</th>
+                <th>Avg<br>Pending</th>
+                <th>Avg<br>Absent</th>
+                <th>Avg Blooming<br>Stars (0–9)</th>
+                <th>Avg Raising<br>Stars (10–16)</th>
+                <th>Avg Shining<br>Stars (17–20)</th>
+              </tr>
+            </thead>
+            <tbody id="sheet2Body"></tbody>
+            <tfoot id="sheet2Foot"></tfoot>
+          </table>
+        </div>
+        <div class="notes-box">
+          <h3>Key Highlights &amp; Action Focus</h3>
+          <textarea id="schoolNotesInput" rows="4" placeholder="• Strongest Subject: &#10;• Subject Needing Immediate Focus (High Blooming Stars): &#10;• Action Plan for Next Slip Test: "></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: SETTINGS & SYNC -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="two-col">
+        <div class="panel-card">
+          <h2>School Details</h2>
+          <p class="muted">These appear at the top of both Excel sheets.</p>
+          <div class="form-stack">
+            <label>School Name <input type="text" id="settingSchoolName" /></label>
+            <label>UDISE Number <input type="text" id="settingUdise" /></label>
+            <label>Total Strength (auto-synced with student list) <input type="number" id="settingStrength" min="1" max="200" readonly /></label>
+            <button class="btn btn-primary" id="btnSaveSchool">Save School Details</button>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <h2>Import &amp; Export Data</h2>
+          <p class="muted">Teachers can enter their own subject at home, tap <strong>Export Subject</strong>, and send the small `.json` file on WhatsApp. Use <strong>Import</strong> here to add it without overwriting other subjects.</p>
+          <div class="form-stack">
+            <input type="file" id="importFileInput" accept=".json" />
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btnImportMerge">Import</button>
+              <button class="btn btn-secondary" id="btnExportAll">Export Data</button>
+            </div>
+            <div id="importStatusBanner" class="inline-alert hidden" role="status" aria-live="polite"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="card-header">
+          <div>
+            <h2>Student Roster (<span id="rosterCount">19</span> Students)</h2>
+            <p class="muted">Names are shown only to teachers in the web form — never included in the downloaded Excel sheets.</p>
+          </div>
+          <div class="btn-row">
+            <input type="text" id="newStudentName" placeholder="Add student name..." class="inline-input" />
+            <button class="btn btn-sm btn-primary" id="btnAddStudent">Add</button>
+          </div>
+        </div>
+        <div class="roster-grid" id="rosterGrid"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>
