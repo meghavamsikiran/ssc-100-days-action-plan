@@ -2238,23 +2238,33 @@ document.getElementById("subjectSelect").addEventListener("change", (e) => {
   renderEntryTab();
 });
 
+const ACTIVE_TAB_KEY = "ssc_active_tab_v1";
+
+function activateTab(target) {
+  const validTabs = ["entry", "grades", "sheet1", "sheet2", "settings"];
+  const tab = validTabs.includes(target) ? target : "entry";
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    const isAct = b.dataset.tab === tab;
+    b.classList.toggle("active", isAct);
+    b.setAttribute("aria-selected", isAct ? "true" : "false");
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `tab-${tab}`);
+  });
+  localStorage.setItem(ACTIVE_TAB_KEY, tab);
+  if (location.hash !== `#${tab}`) {
+    history.replaceState(null, "", `#${tab}`);
+  }
+  if (tab === "entry") renderEntryTab();
+  if (tab === "grades") renderGradesTab();
+  if (tab === "sheet1") renderSheet1Tab();
+  if (tab === "sheet2") renderSheet2Tab();
+  if (tab === "settings") renderSettingsTab();
+}
+
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab-btn").forEach((b) => {
-      b.classList.remove("active");
-      b.setAttribute("aria-selected", "false");
-    });
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-    btn.classList.add("active");
-    btn.setAttribute("aria-selected", "true");
-    const target = btn.dataset.tab;
-    document.getElementById(`tab-${target}`).classList.add("active");
-
-    if (target === "entry") renderEntryTab();
-    if (target === "grades") renderGradesTab();
-    if (target === "sheet1") renderSheet1Tab();
-    if (target === "sheet2") renderSheet2Tab();
-    if (target === "settings") renderSettingsTab();
+    activateTab(btn.dataset.tab);
   });
 });
 
@@ -2956,7 +2966,8 @@ updateDynamicLabels();
 rebuildSubjectSelect();
 rebuildGradeScopeFilter();
 loadDraftForCurrentST();
-renderEntryTab();
+const initialTab = (location.hash || "").replace("#", "") || localStorage.getItem(ACTIVE_TAB_KEY) || "entry";
+activateTab(initialTab);
 if (getCloudUrl()) {
   pullFromCloud(true);
 }
