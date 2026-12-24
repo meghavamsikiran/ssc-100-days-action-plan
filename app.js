@@ -2384,8 +2384,8 @@ document.getElementById("btnClearTest").addEventListener("click", () => {
 });
 
 document.getElementById("btnDownloadExcel").addEventListener("click", downloadExcel);
-document.getElementById("btnDownloadExcelS1").addEventListener("click", downloadExcel);
-document.getElementById("btnDownloadExcelS2").addEventListener("click", downloadExcel);
+document.getElementById("btnDownloadExcelS1")?.addEventListener("click", downloadExcel);
+document.getElementById("btnDownloadExcelS2")?.addEventListener("click", downloadExcel);
 
 function confirmExportIfDirty() {
   if (!isDirty) return true;
