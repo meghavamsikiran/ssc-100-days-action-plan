@@ -382,6 +382,15 @@ let activeST = 1;
 let gradeScope = "all";
 let activeSection = "all"; // Shared section filter ("all" or "A", "B", "C", ...)
 let editingStudentIdx = null; // Inline edit state for Student Roster cards
+let entrySearch = "";
+let gradeSearch = "";
+let rosterSearch = "";
+
+function filterIndicesBySearch(indices, query) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return indices;
+  return indices.filter((idx) => (state.students[idx] || "").toLowerCase().includes(q));
+}
 
 // Draft editing state
 let isEditing = false;
@@ -888,9 +897,20 @@ function renderEntryTab() {
 
   renderStatsGrid(isEditing ? computeDraftStats(activeSection) : computeSTStats(activeSubject, activeST, activeSection));
 
+  const allSecIndices = getFilteredStudentIndices(activeSection);
+  const visibleIndices = filterIndicesBySearch(allSecIndices, entrySearch);
+  const entryCountEl = document.getElementById("entrySearchCount");
+  if (entryCountEl) {
+    entryCountEl.textContent = entrySearch.trim()
+      ? `Showing ${visibleIndices.length} of ${allSecIndices.length} students`
+      : "";
+  }
+  const entryClearBtn = document.getElementById("btnClearEntrySearch");
+  if (entryClearBtn) entryClearBtn.classList.toggle("hidden", !entrySearch.trim());
+
   const tbody = document.getElementById("entryTableBody");
   tbody.innerHTML = "";
-  if (visibleIndices.length === 0) {
+  if (allSecIndices.length === 0) {
     tbody.innerHTML = `<tr><td colspan="6" style="padding:18px;color:#64748b;">No students mapped to Section ${escapeHtml(activeSection)} yet. Go to <strong>Settings &amp; Sync → Student Roster</strong> to assign students.</td></tr>`;
     document.getElementById("btnEditTest").disabled = true;
     document.getElementById("btnSaveTest").disabled = true;
@@ -905,6 +925,10 @@ function renderEntryTab() {
     const b = document.getElementById(id);
     if (b) b.disabled = false;
   });
+  if (visibleIndices.length === 0 && entrySearch.trim()) {
+    tbody.innerHTML = `<tr><td colspan="6" style="padding:18px;color:#64748b;">No student matches "<strong>${escapeHtml(entrySearch.trim())}</strong>".</td></tr>`;
+    return;
+  }
   visibleIndices.forEach((idx, rowNum) => {
     const studentName = state.students[idx];
     const secBadge = showSecBadge ? ` <span class="sec-badge">${escapeHtml(getStudentSection(idx))}</span>` : "";
@@ -1031,7 +1055,17 @@ function renderGradesTab() {
   rebuildSectionFilters();
   const subjects = getSubjects();
   const showSecCol = getSections().length > 1;
-  const visibleIndices = getFilteredStudentIndices(activeSection);
+  const allSecIndices = getFilteredStudentIndices(activeSection);
+  const visibleIndices = filterIndicesBySearch(allSecIndices, gradeSearch);
+  const gradeCountEl = document.getElementById("gradeSearchCount");
+  if (gradeCountEl) {
+    gradeCountEl.textContent = gradeSearch.trim()
+      ? `Showing ${visibleIndices.length} of ${allSecIndices.length} students`
+      : "";
+  }
+  const gradeClearBtn = document.getElementById("btnClearGradeSearch");
+  if (gradeClearBtn) gradeClearBtn.classList.toggle("hidden", !gradeSearch.trim());
+
   const thead = document.getElementById("gradesTableHead");
   thead.innerHTML = `
     <tr>
@@ -1066,7 +1100,7 @@ function renderGradesTab() {
     `Year: ${state.academicYear} · ${secLabel} · Scope: ${scopeLabel} · Saved marks only · Lowest subject % across ${subjectsWithData.length} of ${subjects.length} subjects.`;
 
   const banner = document.getElementById("gradesScopeBanner");
-  if (visibleIndices.length === 0) {
+  if (allSecIndices.length === 0) {
     banner.textContent = `No students mapped to ${secLabel} yet.`;
     banner.className = "inline-alert inline-alert-info";
   } else if (subjectsWithData.length === 0) {
@@ -1520,11 +1554,25 @@ function renderSettingsTab() {
   renderHolidaysConfig();
 
   const sections = getSections();
-  const visibleIndices = getFilteredStudentIndices(activeSection);
+  const allSecIndices = getFilteredStudentIndices(activeSection);
+  const visibleIndices = filterIndicesBySearch(allSecIndices, rosterSearch);
+  const rosterCountEl = document.getElementById("rosterSearchCount");
+  if (rosterCountEl) {
+    rosterCountEl.textContent = rosterSearch.trim()
+      ? `Showing ${visibleIndices.length} of ${allSecIndices.length} students`
+      : "";
+  }
+  const rosterClearBtn = document.getElementById("btnClearRosterSearch");
+  if (rosterClearBtn) rosterClearBtn.classList.toggle("hidden", !rosterSearch.trim());
+
   const grid = document.getElementById("rosterGrid");
   grid.innerHTML = "";
-  if (visibleIndices.length === 0) {
+  if (allSecIndices.length === 0) {
     grid.innerHTML = `<p class="muted">No students in Section ${escapeHtml(activeSection)} yet.</p>`;
+    return;
+  }
+  if (visibleIndices.length === 0 && rosterSearch.trim()) {
+    grid.innerHTML = `<p class="muted">No student matches "<strong>${escapeHtml(rosterSearch.trim())}</strong>".</p>`;
     return;
   }
   visibleIndices.forEach((idx, rowNum) => {
@@ -2735,6 +2783,30 @@ document.getElementById("btnAddStudent").addEventListener("click", () => {
 
 document.getElementById("newStudentName").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); document.getElementById("btnAddStudent").click(); }
+});
+
+// Live student search bars across Marks Entry, Student Grades, and Student Roster
+[
+  { inp: "entryStudentSearch", btn: "btnClearEntrySearch", set: (v) => { entrySearch = v; }, render: () => renderEntryTab() },
+  { inp: "gradeStudentSearch", btn: "btnClearGradeSearch", set: (v) => { gradeSearch = v; }, render: () => renderGradesTab() },
+  { inp: "rosterStudentSearch", btn: "btnClearRosterSearch", set: (v) => { rosterSearch = v; }, render: () => renderSettingsTab() }
+].forEach(({ inp, btn, set, render }) => {
+  const el = document.getElementById(inp);
+  const clearBtn = document.getElementById(btn);
+  if (el) {
+    el.addEventListener("input", (e) => {
+      set(e.target.value);
+      render();
+    });
+  }
+  if (clearBtn) {
+    clearBtn.addEventListener("click", () => {
+      if (el) el.value = "";
+      set("");
+      render();
+      if (el) el.focus();
+    });
+  }
 });
 
 // Boot
