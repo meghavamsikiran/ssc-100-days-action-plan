@@ -432,6 +432,25 @@
   </main>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <div id="calModal" class="cal-modal hidden" role="dialog" aria-modal="true" aria-label="Choose date">
+    <div class="cal-backdrop" id="calBackdrop"></div>
+    <div class="cal-card">
+      <div class="cal-header">
+        <button type="button" class="cal-nav-btn" id="calPrevMonth" aria-label="Previous month">&#8249;</button>
+        <div class="cal-title" id="calTitle">December 2026</div>
+        <button type="button" class="cal-nav-btn" id="calNextMonth" aria-label="Next month">&#8250;</button>
+      </div>
+      <div class="cal-weekdays" aria-hidden="true">
+        <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+      </div>
+      <div class="cal-days" id="calDays"></div>
+      <div class="cal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" id="calClearBtn">Clear</button>
+        <button type="button" class="btn btn-sm btn-secondary" id="calTodayBtn">Today</button>
+        <button type="button" class="btn btn-sm btn-primary" id="calCloseBtn">Close</button>
+      </div>
+    </div>
+  </div>
   <script src="app.js"></script>
 </body>
 </html>

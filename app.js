@@ -1120,6 +1120,7 @@ function renderStatsGrid(stats) {
 function renderDateError() {
   const errEl = document.getElementById("stDateError");
   const dateInput = document.getElementById("stDateInput");
+  const wrap = dateInput && dateInput.closest ? dateInput.closest(".date-field") : null;
   if (draftDateError) {
     errEl.textContent = draftDateError;
     errEl.className = "field-error";
@@ -1127,12 +1128,14 @@ function renderDateError() {
       dateInput.classList.add("is-invalid");
       dateInput.setAttribute("aria-invalid", "true");
     }
+    if (wrap && wrap.classList) wrap.classList.add("is-invalid");
     return;
   }
   if (dateInput) {
     dateInput.classList.remove("is-invalid");
     dateInput.setAttribute("aria-invalid", "false");
   }
+  if (wrap && wrap.classList) wrap.classList.remove("is-invalid");
   const holiday = draftDate ? (state.holidays || []).find((h) => h.date === draftDate) : null;
   if (holiday) {
     const cleanLabel = holiday.label.replace(/^[—\s]+|[—\s]+$/g, "");
@@ -1199,7 +1202,10 @@ function updateEntryButtons() {
       ? "Clear all marks and date for this Slip Test"
       : `Clear marks and date for Section ${activeSection} in this Slip Test`;
     bottomStatus.textContent = isDirty ? "You have unsaved changes." : "Editing date & marks — click Save when done.";
-    if (dateInput) dateInput.disabled = false;
+    if (dateInput) {
+      dateInput.disabled = false;
+      syncDateFieldState(dateInput);
+    }
   } else {
     badge.className = "badge badge-saved";
     badge.textContent = "Saved";
@@ -1212,7 +1218,10 @@ function updateEntryButtons() {
     btnClear.disabled = true;
     btnClear.title = "Click Edit first to clear this Slip Test";
     bottomStatus.textContent = "All changes saved. Click Edit to change date or marks.";
-    if (dateInput) dateInput.disabled = true;
+    if (dateInput) {
+      dateInput.disabled = true;
+      syncDateFieldState(dateInput);
+    }
   }
 }
 
@@ -1284,6 +1293,7 @@ function renderEntryTab() {
     });
     document.getElementById("btnClearTest").disabled = true;
     document.getElementById("stDateInput").disabled = true;
+    syncDateFieldState(document.getElementById("stDateInput"));
     return;
   }
   ["btnEditTest", "btnSaveTest", "btnEditTestBottom", "btnSaveTestBottom"].forEach((id) => {
@@ -2642,8 +2652,130 @@ function syncDateFieldState(inputEl) {
   if (!inputEl) return;
   const wrap = inputEl.closest ? inputEl.closest(".date-field") : null;
   if (!wrap || !wrap.classList) return;
-  const isEmpty = !inputEl.value && !(inputEl.validity && inputEl.validity.badInput);
+  const val = String(inputEl.value || "").trim();
+  const isEmpty = !val && !(inputEl.validity && inputEl.validity.badInput);
   wrap.classList.toggle("is-empty", isEmpty);
+  const trigger = wrap.querySelector ? wrap.querySelector(".date-trigger") : null;
+  if (trigger) {
+    const placeholder = trigger.dataset.placeholder || "Select date";
+    trigger.textContent = val ? formatDateDMY(val) : placeholder;
+    trigger.disabled = Boolean(inputEl.disabled);
+  }
+}
+
+// ---------- Single-Tap Custom Calendar Popup ----------
+const CAL_MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"
+];
+let calTargetInput = null;
+let calViewYear = 2026;
+let calViewMonth = 11;
+
+function getTodayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function renderCalendarModal() {
+  const titleEl = document.getElementById("calTitle");
+  const daysEl = document.getElementById("calDays");
+  if (!titleEl || !daysEl) return;
+  titleEl.textContent = `${CAL_MONTHS[calViewMonth]} ${calViewYear}`;
+  daysEl.innerHTML = "";
+  const firstDow = new Date(calViewYear, calViewMonth, 1).getDay();
+  const daysInMonth = new Date(calViewYear, calViewMonth + 1, 0).getDate();
+  const selectedIso = calTargetInput ? String(calTargetInput.value || "").trim() : "";
+  const todayIso = getTodayISO();
+  const holidaySet = new Set((state.holidays || []).map((h) => h.date));
+
+  for (let i = 0; i < firstDow; i++) {
+    const empty = document.createElement("span");
+    empty.className = "cal-day is-empty";
+    daysEl.appendChild(empty);
+  }
+  for (let day = 1; day <= daysInMonth; day++) {
+    const iso = `${calViewYear}-${String(calViewMonth + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cal-day";
+    btn.textContent = String(day);
+    if (holidaySet.has(iso)) btn.classList.add("is-holiday");
+    if (iso === todayIso) btn.classList.add("is-today");
+    if (iso === selectedIso) btn.classList.add("is-selected");
+    btn.addEventListener("click", () => applyCalendarDate(iso));
+    daysEl.appendChild(btn);
+  }
+}
+
+function openCalendarModal(inputEl) {
+  const modal = document.getElementById("calModal");
+  if (!modal || !inputEl || inputEl.disabled) return;
+  calTargetInput = inputEl;
+  const seedIso = isValidISODate(inputEl.value) ? inputEl.value : getTodayISO();
+  const [y, m] = seedIso.split("-").map(Number);
+  calViewYear = y;
+  calViewMonth = m - 1;
+  renderCalendarModal();
+  modal.classList.remove("hidden");
+}
+
+function closeCalendarModal() {
+  const modal = document.getElementById("calModal");
+  if (modal) modal.classList.add("hidden");
+  calTargetInput = null;
+}
+
+function applyCalendarDate(iso) {
+  if (!calTargetInput) return;
+  const input = calTargetInput;
+  input.value = iso;
+  syncDateFieldState(input);
+  closeCalendarModal();
+  if (input.id === "stDateInput") {
+    handleDateChange({ target: input });
+  }
+}
+
+function initCustomDatePickers() {
+  const modal = document.getElementById("calModal");
+  if (modal) {
+    document.getElementById("calBackdrop")?.addEventListener("click", closeCalendarModal);
+    document.getElementById("calCloseBtn")?.addEventListener("click", closeCalendarModal);
+    document.getElementById("calPrevMonth")?.addEventListener("click", () => {
+      calViewMonth--;
+      if (calViewMonth < 0) { calViewMonth = 11; calViewYear--; }
+      renderCalendarModal();
+    });
+    document.getElementById("calNextMonth")?.addEventListener("click", () => {
+      calViewMonth++;
+      if (calViewMonth > 11) { calViewMonth = 0; calViewYear++; }
+      renderCalendarModal();
+    });
+    document.getElementById("calTodayBtn")?.addEventListener("click", () => applyCalendarDate(getTodayISO()));
+    document.getElementById("calClearBtn")?.addEventListener("click", () => applyCalendarDate(""));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !modal.classList.contains("hidden")) closeCalendarModal();
+    });
+  }
+
+  ["stDateInput", "newHolidayDate", "genStartDate", "genEndDate"].forEach((id) => {
+    const input = document.getElementById(id);
+    if (!input) return;
+    const wrap = input.closest ? input.closest(".date-field") : null;
+    if (!wrap || (wrap.querySelector && wrap.querySelector(".date-trigger"))) return;
+    const phSpan = wrap.querySelector ? wrap.querySelector(".date-placeholder") : null;
+    const placeholder = (phSpan && phSpan.textContent) || "Select date";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "date-trigger";
+    btn.id = `${id}Trigger`;
+    btn.dataset.placeholder = placeholder;
+    btn.setAttribute("aria-label", input.getAttribute("aria-label") || "Choose date");
+    btn.addEventListener("click", () => openCalendarModal(input));
+    wrap.appendChild(btn);
+    syncDateFieldState(input);
+  });
 }
 
 function handleDateChange(e) {
@@ -3378,6 +3510,7 @@ updateCloudButtons();
 rebuildSubjectSelect();
 rebuildGradeScopeFilter();
 loadDraftForCurrentST();
+initCustomDatePickers();
 ["stDateInput", "newHolidayDate", "genStartDate", "genEndDate"].forEach((id) => {
   syncDateFieldState(document.getElementById(id));
 });
