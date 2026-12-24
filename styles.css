@@ -57,7 +57,7 @@ html, body {
   min-width: 0;
   flex: 1;
 }
-.brand > div {
+.brand > div:not(.brand-badge) {
   min-width: 0;
   overflow: hidden;
   flex: 1;
@@ -73,7 +73,7 @@ html, body {
   place-items: center;
   font-weight: 800;
   font-size: 16px;
-  flex-shrink: 0;
+  flex: 0 0 40px;
 }
 
 .brand h1 {
@@ -860,6 +860,7 @@ input:read-only,
   .st-summary-chip { margin-top: 0; }
   .two-col { grid-template-columns: 1fr; }
   .header-inner { padding: 8px 12px; gap: 8px; }
+  .brand { flex: 1 1 100%; }
   .brand h1 { font-size: 15.5px; }
   .brand p { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .btn { padding: 8px 11px; font-size: 12.5px; }
