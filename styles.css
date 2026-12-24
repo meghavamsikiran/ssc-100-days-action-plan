@@ -831,21 +831,33 @@ input:read-only,
 
 .toast {
   position: fixed;
-  bottom: 20px;
-  right: 20px;
+  top: calc(env(safe-area-inset-top, 0px) + 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
   background: #0f172a;
   color: #fff;
-  padding: 11px 16px;
+  padding: 11px 18px;
   border-radius: 10px;
   font-size: 13.5px;
   font-weight: 600;
-  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.2);
-  z-index: 100;
-  max-width: calc(100vw - 24px);
+  text-align: center;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.22);
+  z-index: 200;
+  animation: toastInDesktop 0.18s ease-out;
 }
 .toast-success { background: #065f46; }
 .toast-error { background: #991b1b; }
 .toast-info { background: #1e3a8a; }
+@keyframes toastInDesktop {
+  from { opacity: 0; transform: translate(-50%, -8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@keyframes toastInMobile {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
 @media (max-width: 900px) {
   .grades-table th, .grades-table td {
@@ -883,11 +895,15 @@ input:read-only,
 
 @media (max-width: 600px) {
   .toast {
-    top: 12px;
+    top: calc(env(safe-area-inset-top, 0px) + 12px);
     left: 12px;
     right: 12px;
     bottom: auto;
+    width: auto;
+    max-width: none;
+    transform: none;
     text-align: center;
+    animation: toastInMobile 0.18s ease-out;
   }
   #entryStatsGrid {
     grid-template-columns: 1fr 1fr;
