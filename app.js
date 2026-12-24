@@ -763,12 +763,18 @@ function renderDateError() {
   const dateDisplay = document.getElementById("stDateDisplay");
   if (draftDateError) {
     errEl.textContent = draftDateError;
-    errEl.classList.remove("hidden");
+    errEl.className = "field-error";
     dateDisplay.classList.add("is-invalid");
+    return;
+  }
+  dateDisplay.classList.remove("is-invalid");
+  const holiday = draftDate ? (state.holidays || []).find((h) => h.date === draftDate) : null;
+  if (holiday) {
+    errEl.textContent = `⚠ ${formatDateDMY(draftDate)} is a holiday (${holiday.label}). You can still save if a special Slip Test was conducted.`;
+    errEl.className = "field-warning";
   } else {
     errEl.textContent = "";
-    errEl.classList.add("hidden");
-    dateDisplay.classList.remove("is-invalid");
+    errEl.className = "field-error hidden";
   }
 }
 
