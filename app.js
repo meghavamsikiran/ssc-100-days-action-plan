@@ -207,8 +207,61 @@ function normalizeHolidays(rawHolidays) {
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
+function normalizeSections(rawSections) {
+  if (!Array.isArray(rawSections) || rawSections.length === 0) return ["A"];
+  const seen = new Set();
+  const list = [];
+  rawSections.forEach((sec) => {
+    const s = String(sec ?? "").trim().toUpperCase();
+    if (!s || seen.has(s)) return;
+    seen.add(s);
+    list.push(s);
+  });
+  return list.length > 0 ? list : ["A"];
+}
+
+function normalizeStudentSections(rawMap, studentsLen, sections) {
+  const fallback = sections[0] || "A";
+  const validSet = new Set(sections);
+  const out = {};
+  for (let i = 0; i < studentsLen; i++) {
+    const val = rawMap && typeof rawMap === "object" ? String(rawMap[i] ?? "").trim().toUpperCase() : "";
+    out[i] = validSet.has(val) ? val : fallback;
+  }
+  return out;
+}
+
+function getNextSectionLetter(existing) {
+  const set = new Set(existing);
+  for (let code = 65; code <= 90; code++) {
+    const letter = String.fromCharCode(code);
+    if (!set.has(letter)) return letter;
+  }
+  return `S${existing.length + 1}`;
+}
+
+function getSections() {
+  if (!Array.isArray(state.sections) || state.sections.length === 0) state.sections = ["A"];
+  return state.sections;
+}
+
+function getStudentSection(idx) {
+  const secs = getSections();
+  const val = state.studentSections?.[idx];
+  return secs.includes(val) ? val : secs[0];
+}
+
+function getFilteredStudentIndices(secFilter = "all") {
+  const out = [];
+  for (let i = 0; i < state.students.length; i++) {
+    if (secFilter === "all" || getStudentSection(i) === secFilter) out.push(i);
+  }
+  return out;
+}
+
 function normalizeYearData(parsed, fallbackYear = "2026-27") {
   const subjects = normalizeSubjects(parsed.subjects);
+  const sections = normalizeSections(parsed.sections);
   const maxMarks = Math.max(5, Math.min(100, Math.round(Number(parsed.maxMarks) || 20)));
   const academicYear = typeof parsed.academicYear === "string" && parsed.academicYear.trim()
     ? parsed.academicYear.trim()
@@ -216,6 +269,8 @@ function normalizeYearData(parsed, fallbackYear = "2026-27") {
   const students = Array.isArray(parsed.students)
     ? parsed.students.map((n) => String(n ?? "").trim()).filter(Boolean)
     : [];
+  const finalStudents = students.length > 0 ? students : [...DEFAULT_STUDENTS];
+  const studentSections = normalizeStudentSections(parsed.studentSections, finalStudents.length, sections);
   const tests = createEmptyTests(subjects);
   if (parsed.tests && typeof parsed.tests === "object") {
     subjects.forEach((s) => {
@@ -245,8 +300,10 @@ function normalizeYearData(parsed, fallbackYear = "2026-27") {
     },
     notes: typeof parsed.notes === "string" ? parsed.notes : "• Strongest Subject: \n• Subject Needing Immediate Focus (High Blooming Stars): \n• Action Plan for Next Slip Test: ",
     subjects,
+    sections,
+    studentSections,
     holidays,
-    students: students.length > 0 ? students : [...DEFAULT_STUDENTS],
+    students: finalStudents,
     tests
   };
 }
@@ -258,14 +315,18 @@ function createDefaultYear2026() {
     date: "2026-12-07",
     marks: { 0: "19", 1: "18", 2: "15", 3: "AB", 4: "12", 5: "6", 6: "5" }
   };
+  const students = [...DEFAULT_STUDENTS];
+  const sections = ["A"];
   return {
     academicYear: "2026-27",
     maxMarks: 20,
     school: { name: "ZPHS Madugula", udise: "28170301007" },
     notes: "• Strongest Subject: \n• Subject Needing Immediate Focus (High Blooming Stars): \n• Action Plan for Next Slip Test: ",
     subjects,
+    sections,
+    studentSections: normalizeStudentSections({}, students.length, sections),
     holidays: cloneObj(DEFAULT_HOLIDAYS_2026_27),
-    students: [...DEFAULT_STUDENTS],
+    students,
     tests
   };
 }
@@ -319,6 +380,7 @@ let state = store.years[store.activeYear];
 let activeSubject = state.subjects[0].key;
 let activeST = 1;
 let gradeScope = "all";
+let activeSection = "all"; // Shared section filter ("all" or "A", "B", "C", ...)
 
 // Draft editing state
 let isEditing = false;
@@ -345,6 +407,31 @@ function ensureValidActiveSelection() {
   if (activeST > subj.maxST || activeST < 1) activeST = 1;
   if (gradeScope !== "all" && Number(gradeScope) > getMaxPlannedSTOfAnySubject()) {
     gradeScope = "all";
+  }
+  if (activeSection !== "all" && !getSections().includes(activeSection)) {
+    activeSection = "all";
+  }
+}
+
+function rebuildSectionFilters() {
+  const sections = getSections();
+  if (activeSection !== "all" && !sections.includes(activeSection)) activeSection = "all";
+  const allOpt = `<option value="all">All Sections${sections.length > 1 ? ` (${sections.length})` : ""}</option>`;
+  const optsHtml = allOpt + sections.map((sec) => {
+    const cnt = getFilteredStudentIndices(sec).length;
+    return `<option value="${escapeHtml(sec)}">Section ${escapeHtml(sec)} (${cnt})</option>`;
+  }).join("");
+  ["entrySectionFilter", "gradeSectionFilter", "sheet1SectionFilter", "sheet2SectionFilter", "rosterSectionFilter"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.innerHTML = optsHtml;
+    el.value = activeSection;
+  });
+  const newStuSec = document.getElementById("newStudentSection");
+  if (newStuSec) {
+    const prev = newStuSec.value;
+    newStuSec.innerHTML = sections.map((sec) => `<option value="${escapeHtml(sec)}">Sec ${escapeHtml(sec)}</option>`).join("");
+    newStuSec.value = sections.includes(prev) ? prev : (activeSection !== "all" ? activeSection : sections[0]);
   }
 }
 
@@ -406,13 +493,14 @@ function getTestCategory(num) {
   return { label: "Blooming Stars", cls: "badge-blooming" };
 }
 
-function computeSTStats(subjectKey, stNum) {
+function computeSTStats(subjectKey, stNum, secFilter = "all") {
   const test = getSavedTest(subjectKey, stNum);
-  const total = state.students.length;
+  const indices = getFilteredStudentIndices(secFilter);
+  const total = indices.length;
   const c = getMarkCutoffs();
   let completed = 0, absent = 0, pending = 0, blooming = 0, rising = 0, shining = 0;
 
-  for (let idx = 0; idx < total; idx++) {
+  indices.forEach((idx) => {
     const p = parseMark(test.marks[idx]);
     if (p.type === "ab") absent++;
     else if (p.type === "num") {
@@ -421,7 +509,7 @@ function computeSTStats(subjectKey, stNum) {
       else if (p.value <= c.risingMax) rising++;
       else shining++;
     } else pending++;
-  }
+  });
 
   return {
     subject: subjectKey, stNum, label: `ST-${stNum}`, date: test.date || "",
@@ -498,11 +586,11 @@ function computeStudentGrades(studentIdx, scope = "all", useDraftForActive = fal
   return { subjectPcts, subjectTests, subjectAbsents, totalAbsents, subjectsCount: pctValues.length, lowestPct, grade, category, badgeCls };
 }
 
-function getAllLoggedTests() {
+function getAllLoggedTests(secFilter = "all") {
   const list = [];
   getSubjects().forEach((subj) => {
     for (let st = 1; st <= subj.maxST; st++) {
-      const stats = computeSTStats(subj.key, st);
+      const stats = computeSTStats(subj.key, st, secFilter);
       if (stats.hasActivity) list.push(stats);
     }
   });
@@ -516,22 +604,24 @@ function getAllLoggedTests() {
   return list;
 }
 
-function getAllConductedTests() {
-  return getAllLoggedTests().filter((t) => t.isConducted);
+function getAllConductedTests(secFilter = "all") {
+  return getAllLoggedTests(secFilter).filter((t) => t.isConducted);
 }
 
 function updateDynamicLabels() {
   const maxM = getMaxMarks();
   const c = getMarkCutoffs();
   const s = state.school;
-  const strength = state.students.length;
+  const totalStrength = state.students.length;
+  const filteredStrength = getFilteredStudentIndices(activeSection).length;
+  const secText = activeSection === "all" ? (getSections().length > 1 ? ` · ${getSections().length} Sections` : "") : ` · Section ${activeSection}`;
 
   document.title = `100 Days Action Plan (${state.academicYear}) — ${s.name}`;
   document.getElementById("headerSchoolInfo").textContent =
-    `${s.name} · Academic Year: ${state.academicYear} · UDISE: ${s.udise} · Strength: ${strength}`;
+    `${s.name} · Academic Year: ${state.academicYear}${secText} · UDISE: ${s.udise} · Strength: ${totalStrength}`;
   document.querySelectorAll('[data-school="name"]').forEach((el) => (el.textContent = s.name));
   document.querySelectorAll('[data-school="udise"]').forEach((el) => (el.textContent = s.udise));
-  document.querySelectorAll('[data-school="strength"]').forEach((el) => (el.textContent = strength));
+  document.querySelectorAll('[data-school="strength"]').forEach((el) => (el.textContent = activeSection === "all" ? totalStrength : `${filteredStrength} (Sec ${activeSection})`));
 
   document.getElementById("entryTableSubtitle").innerHTML =
     `Max Marks: ${maxM} · Enter whole marks (0–${maxM}) or tap <strong>AB</strong> for absent. Blank = Pending. Click <strong>Save</strong> to apply changes.`;
@@ -573,11 +663,12 @@ function rebuildGradeScopeFilter() {
 }
 
 // ---------- Tab 1: Marks Entry ----------
-function computeDraftStats() {
-  const total = state.students.length;
+function computeDraftStats(secFilter = activeSection) {
+  const indices = getFilteredStudentIndices(secFilter);
+  const total = indices.length;
   const c = getMarkCutoffs();
   let completed = 0, absent = 0, pending = 0, blooming = 0, rising = 0, shining = 0;
-  for (let idx = 0; idx < total; idx++) {
+  indices.forEach((idx) => {
     const v = validateRawMark(draftMarks[idx]);
     if (!v.valid || v.type === "empty") pending++;
     else if (v.type === "ab") absent++;
@@ -587,7 +678,7 @@ function computeDraftStats() {
       else if (v.value <= c.risingMax) rising++;
       else shining++;
     }
-  }
+  });
   return { total, completed, pending, absent, blooming, rising, shining, isConducted: completed > 0, hasActivity: completed > 0 || absent > 0 };
 }
 
@@ -693,13 +784,17 @@ function updateEntryButtons() {
 function renderEntryTab() {
   ensureValidActiveSelection();
   rebuildSubjectSelect();
+  rebuildSectionFilters();
   const subj = getSubjects().find((x) => x.key === activeSubject);
   const maxM = getMaxMarks();
+  const showSecBadge = getSections().length > 1;
+  const visibleIndices = getFilteredStudentIndices(activeSection);
 
   document.getElementById("stDateInput").value = draftDate || "";
   document.getElementById("stDateDisplay").value = formatDateDMY(draftDate || "");
   document.getElementById("stProgressText").textContent = `ST-${activeST} of ${subj.maxST}`;
-  document.getElementById("entryTableTitle").innerHTML = `${escapeHtml(subj.name)} — ST-${activeST} <span id="entryModeBadge" class="badge"></span>`;
+  const secTag = activeSection !== "all" ? ` (Section ${escapeHtml(activeSection)})` : "";
+  document.getElementById("entryTableTitle").innerHTML = `${escapeHtml(subj.name)} — ST-${activeST}${secTag} <span id="entryModeBadge" class="badge"></span>`;
 
   renderDateError();
   updateEntryButtons();
@@ -708,7 +803,7 @@ function renderEntryTab() {
   const pillsEl = document.getElementById("stPills");
   pillsEl.innerHTML = "";
   for (let i = 1; i <= subj.maxST; i++) {
-    const stStats = computeSTStats(activeSubject, i);
+    const stStats = computeSTStats(activeSubject, i, activeSection);
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `st-pill ${i === activeST ? "active" : ""} ${stStats.hasActivity ? "has-data" : ""}`;
@@ -724,11 +819,17 @@ function renderEntryTab() {
     pillsEl.appendChild(btn);
   }
 
-  renderStatsGrid(isEditing ? computeDraftStats() : computeSTStats(activeSubject, activeST));
+  renderStatsGrid(isEditing ? computeDraftStats(activeSection) : computeSTStats(activeSubject, activeST, activeSection));
 
   const tbody = document.getElementById("entryTableBody");
   tbody.innerHTML = "";
-  state.students.forEach((studentName, idx) => {
+  if (visibleIndices.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" style="padding:18px;color:#64748b;">No students mapped to Section ${escapeHtml(activeSection)} yet. Go to <strong>Settings &amp; Sync → Student Roster</strong> to assign students.</td></tr>`;
+    return;
+  }
+  visibleIndices.forEach((idx, rowNum) => {
+    const studentName = state.students[idx];
+    const secBadge = showSecBadge ? ` <span class="sec-badge">${escapeHtml(getStudentSection(idx))}</span>` : "";
     const rawVal = draftMarks[idx] ?? "";
     const v = validateRawMark(rawVal, maxM);
     const overall = computeStudentGrades(idx, "all", isEditing);
@@ -745,8 +846,8 @@ function renderEntryTab() {
 
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td class="col-sno">${idx + 1}</td>
-      <td class="col-name">${escapeHtml(studentName)}</td>
+      <td class="col-sno">${rowNum + 1}</td>
+      <td class="col-name">${escapeHtml(studentName)}${secBadge}</td>
       <td>
         <div class="mark-control">
           <input type="text" class="mark-input ${hasErr ? "is-invalid" : ""}" inputmode="text" placeholder="0–${maxM}"
@@ -843,18 +944,22 @@ function updateRowAndDraftStats(idx, tr) {
   tr.querySelector(".cell-cat").innerHTML = catHtml;
   tr.querySelector(".cell-grade").innerHTML = `<span class="badge ${overall.badgeCls}">${escapeHtml(overall.grade)}</span>`;
 
-  renderStatsGrid(computeDraftStats());
+  renderStatsGrid(computeDraftStats(activeSection));
 }
 
 // ---------- Tab 2: Student Grades ----------
 function renderGradesTab() {
   rebuildGradeScopeFilter();
+  rebuildSectionFilters();
   const subjects = getSubjects();
+  const showSecCol = getSections().length > 1;
+  const visibleIndices = getFilteredStudentIndices(activeSection);
   const thead = document.getElementById("gradesTableHead");
   thead.innerHTML = `
     <tr>
       <th>S.No</th>
       <th class="left">Name of Student</th>
+      ${showSecCol ? "<th>Sec</th>" : ""}
       ${subjects.map((s) => `<th title="${escapeHtml(s.name)}">${escapeHtml(s.short)}</th>`).join("")}
       <th>Lowest %</th>
       <th>Grade</th>
@@ -869,31 +974,36 @@ function renderGradesTab() {
   const subjectsWithData = subjects.filter((s) => {
     if (gradeScope === "all") {
       for (let st = 1; st <= s.maxST; st++) {
-        if (computeSTStats(s.key, st).isConducted) return true;
+        if (computeSTStats(s.key, st, activeSection).isConducted) return true;
       }
       return false;
     }
     const targetST = Number(gradeScope);
-    return targetST <= s.maxST && computeSTStats(s.key, targetST).isConducted;
+    return targetST <= s.maxST && computeSTStats(s.key, targetST, activeSection).isConducted;
   });
 
   const scopeLabel = gradeScope === "all" ? "Overall (All STs)" : `ST-${gradeScope}`;
+  const secLabel = activeSection === "all" ? "All Sections" : `Section ${activeSection}`;
   document.getElementById("gradesSubtitle").textContent =
-    `Year: ${state.academicYear} · Scope: ${scopeLabel} · Saved marks only · Lowest subject % across ${subjectsWithData.length} of ${subjects.length} subjects with conducted tests.`;
+    `Year: ${state.academicYear} · ${secLabel} · Scope: ${scopeLabel} · Saved marks only · Lowest subject % across ${subjectsWithData.length} of ${subjects.length} subjects.`;
 
   const banner = document.getElementById("gradesScopeBanner");
-  if (subjectsWithData.length === 0) {
-    banner.textContent = `No saved marks for ${scopeLabel} yet.`;
+  if (visibleIndices.length === 0) {
+    banner.textContent = `No students mapped to ${secLabel} yet.`;
+    banner.className = "inline-alert inline-alert-info";
+  } else if (subjectsWithData.length === 0) {
+    banner.textContent = `No saved marks for ${secLabel} (${scopeLabel}) yet.`;
     banner.className = "inline-alert inline-alert-info";
   } else if (subjectsWithData.length < subjects.length) {
     const names = subjectsWithData.map((s) => s.short).join(", ");
-    banner.textContent = `Provisional grades for ${scopeLabel}: only ${subjectsWithData.length} of ${subjects.length} subjects entered (${names}). Final category requires all ${subjects.length} subjects.`;
+    banner.textContent = `Provisional grades for ${secLabel} (${scopeLabel}): only ${subjectsWithData.length} of ${subjects.length} subjects entered (${names}). Final category requires all ${subjects.length} subjects.`;
     banner.className = "inline-alert inline-alert-info";
   } else {
     banner.className = "inline-alert hidden";
   }
 
-  state.students.forEach((name, idx) => {
+  visibleIndices.forEach((idx, rowNum) => {
+    const name = state.students[idx];
     const g = computeStudentGrades(idx, gradeScope, false);
     if (g.grade === "A") counts.A++;
     else if (g.grade === "B") counts.B++;
@@ -925,8 +1035,9 @@ function renderGradesTab() {
 
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td>${idx + 1}</td>
+      <td>${rowNum + 1}</td>
       <td class="left"><strong>${escapeHtml(name)}</strong></td>
+      ${showSecCol ? `<td><span class="sec-badge">${escapeHtml(getStudentSection(idx))}</span></td>` : ""}
       ${subjCells}
       <td><strong>${formatPct(g.lowestPct)}</strong></td>
       <td><span class="badge ${g.badgeCls}">${escapeHtml(g.grade)}</span>${metaHtml}</td>
@@ -945,8 +1056,8 @@ function renderGradesTab() {
 }
 
 // ---------- Tab 3 & 4: Sheet 1 & Sheet 2 ----------
-function buildCombinedTimeline() {
-  const logged = getAllLoggedTests();
+function buildCombinedTimeline(secFilter = activeSection) {
+  const logged = getAllLoggedTests(secFilter);
   const rows = [];
   logged.forEach((t) => rows.push({ kind: "test", sortDate: t.date || "9999-99-99", data: t }));
   (state.holidays || []).forEach((h) => rows.push({ kind: "holiday", sortDate: h.date, data: h }));
@@ -959,11 +1070,14 @@ function buildCombinedTimeline() {
 }
 
 function renderSheet1Tab() {
+  rebuildSectionFilters();
+  updateDynamicLabels();
   const tbody = document.getElementById("sheet1Body");
   const tfoot = document.getElementById("sheet1Foot");
-  const timeline = buildCombinedTimeline();
-  const conducted = getAllConductedTests();
-  const th = getHighlightThresholds(state.students.length);
+  const timeline = buildCombinedTimeline(activeSection);
+  const conducted = getAllConductedTests(activeSection);
+  const secStrength = getFilteredStudentIndices(activeSection).length;
+  const th = getHighlightThresholds(secStrength);
 
   tbody.innerHTML = "";
   if (timeline.length === 0) {
@@ -1011,13 +1125,14 @@ function renderSheet1Tab() {
     </tr>
   `;
   document.getElementById("sheet1HighlightKey").textContent =
-    `Highlight Key (Strength ${state.students.length}): Shaded = High Blooming Stars (≥${th.blooming}) · Underlined = Top Shining Stars (≥${th.shining}) · Bold Absent = ≥${th.absent} students`;
+    `Highlight Key (${activeSection === "all" ? `Strength ${secStrength}` : `Section ${activeSection} Strength ${secStrength}`}): Shaded = High Blooming Stars (≥${th.blooming}) · Underlined = Top Shining Stars (≥${th.shining}) · Bold Absent = ≥${th.absent} students`;
 }
 
 function renderSheet2Tab() {
+  rebuildSectionFilters();
   const tbody = document.getElementById("sheet2Body");
   const tfoot = document.getElementById("sheet2Foot");
-  const allConducted = getAllConductedTests();
+  const allConducted = getAllConductedTests(activeSection);
   const subjects = getSubjects();
 
   tbody.innerHTML = "";
@@ -1077,17 +1192,21 @@ function shiftStudentMarksOnRemove(removedIdx) {
 
   const nextDraft = {};
   const nextErrs = {};
+  const nextSec = {};
   for (let i = 0; i < state.students.length; i++) {
     if (i < removedIdx) {
       if (draftMarks[i] !== undefined) nextDraft[i] = draftMarks[i];
       if (draftErrors[i] !== undefined) nextErrs[i] = draftErrors[i];
+      nextSec[i] = getStudentSection(i);
     } else if (i > removedIdx) {
       if (draftMarks[i] !== undefined) nextDraft[i - 1] = draftMarks[i];
       if (draftErrors[i] !== undefined) nextErrs[i - 1] = draftErrors[i];
+      nextSec[i - 1] = getStudentSection(i);
     }
   }
   draftMarks = nextDraft;
   draftErrors = nextErrs;
+  state.studentSections = nextSec;
 }
 
 function getHighestUsedST(subjectKey) {
@@ -1215,6 +1334,42 @@ function renderHolidaysConfig() {
   });
 }
 
+function renderSectionsConfig() {
+  const sections = getSections();
+  document.getElementById("sectionCount").textContent = sections.length;
+  const wrap = document.getElementById("sectionChips");
+  wrap.innerHTML = "";
+  sections.forEach((sec, idx) => {
+    const cnt = getFilteredStudentIndices(sec).length;
+    const chip = document.createElement("div");
+    chip.className = "section-chip";
+    chip.innerHTML = `<span>Section ${escapeHtml(sec)}</span><span class="sec-count">(${cnt})</span><button type="button" title="Remove Section ${escapeHtml(sec)}" aria-label="Remove Section ${escapeHtml(sec)}" data-rm-sec="${idx}" ${sections.length <= 1 ? "disabled" : ""}>&times;</button>`;
+    wrap.appendChild(chip);
+  });
+  wrap.querySelectorAll("button[data-rm-sec]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.rmSec);
+      const sec = state.sections[idx];
+      if (state.sections.length <= 1) return showToast("Keep at least 1 section.", "error");
+      const fallbackSec = state.sections.find((s, i) => i !== idx);
+      const affected = getFilteredStudentIndices(sec).length;
+      const msg = affected > 0
+        ? `Remove Section ${sec}? ${affected} student(s) in Section ${sec} will be moved safely to Section ${fallbackSec}.`
+        : `Remove empty Section ${sec}?`;
+      if (!confirm(msg)) return;
+      for (let i = 0; i < state.students.length; i++) {
+        if (getStudentSection(i) === sec) state.studentSections[i] = fallbackSec;
+      }
+      state.sections.splice(idx, 1);
+      if (activeSection === sec) activeSection = "all";
+      saveState();
+      updateDynamicLabels();
+      renderSettingsTab();
+      showToast(`Removed Section ${sec}.`, "success");
+    });
+  });
+}
+
 function renderSettingsTab() {
   const yearSel = document.getElementById("yearSwitcher");
   const years = Object.keys(store.years).sort();
@@ -1227,21 +1382,45 @@ function renderSettingsTab() {
   document.getElementById("settingStrength").value = state.students.length;
   document.getElementById("rosterCount").textContent = state.students.length;
 
+  renderSectionsConfig();
+  rebuildSectionFilters();
   renderSubjectsConfig();
   renderHolidaysConfig();
 
+  const sections = getSections();
+  const visibleIndices = getFilteredStudentIndices(activeSection);
   const grid = document.getElementById("rosterGrid");
   grid.innerHTML = "";
-  state.students.forEach((name, idx) => {
+  if (visibleIndices.length === 0) {
+    grid.innerHTML = `<p class="muted">No students in Section ${escapeHtml(activeSection)} yet.</p>`;
+    return;
+  }
+  visibleIndices.forEach((idx, rowNum) => {
+    const name = state.students[idx];
+    const curSec = getStudentSection(idx);
+    const secOptions = sections.map((s) => `<option value="${escapeHtml(s)}" ${s === curSec ? "selected" : ""}>${escapeHtml(s)}</option>`).join("");
     const div = document.createElement("div");
     div.className = "roster-item";
     div.innerHTML = `
-      <span class="roster-name"><strong>${idx + 1}.</strong> ${escapeHtml(name)}</span>
+      <span class="roster-name"><strong>${rowNum + 1}.</strong> ${escapeHtml(name)}</span>
       <span class="roster-actions">
+        <select class="roster-sec-select" data-sec-idx="${idx}" aria-label="Section for ${escapeHtml(name)}">${secOptions}</select>
         <button type="button" class="edit-btn" title="Rename student" aria-label="Rename ${escapeHtml(name)}" data-ed="${idx}">&#9998;</button>
         <button type="button" class="rm-btn" title="Remove student" aria-label="Remove ${escapeHtml(name)}" data-rm="${idx}">&times;</button>
       </span>`;
     grid.appendChild(div);
+  });
+
+  grid.querySelectorAll("select[data-sec-idx]").forEach((sel) => {
+    sel.addEventListener("change", (e) => {
+      const idx = Number(e.target.dataset.secIdx);
+      state.studentSections[idx] = e.target.value;
+      saveState();
+      renderSectionsConfig();
+      rebuildSectionFilters();
+      if (activeSection !== "all" && e.target.value !== activeSection) renderSettingsTab();
+      showToast(`Moved "${state.students[idx]}" to Section ${e.target.value}.`, "success");
+    });
   });
 
   grid.querySelectorAll("button[data-ed]").forEach((btn) => {
@@ -1343,9 +1522,11 @@ async function downloadExcel() {
 
     const maxM = getMaxMarks();
     const c = getMarkCutoffs();
-    const strength = state.students.length;
+    const secFilter = activeSection;
+    const strength = getFilteredStudentIndices(secFilter).length;
     const th = getHighlightThresholds(strength);
-    const titleBanner = `SSC ${state.academicYear} - SUBJECT-WISE PERFORMANCE & AVERAGE ANALYSIS`;
+    const secSuffix = secFilter === "all" ? "" : ` (SECTION ${secFilter})`;
+    const titleBanner = `SSC ${state.academicYear}${secSuffix} - SUBJECT-WISE PERFORMANCE & AVERAGE ANALYSIS`;
 
     // SHEET 1
     const ws1 = wb.addWorksheet("1. Daily Slip Test Log", {
@@ -1413,7 +1594,7 @@ async function downloadExcel() {
       cell.border = thinBorder;
     }
 
-    const timeline = buildCombinedTimeline();
+    const timeline = buildCombinedTimeline(secFilter);
     const startRow = 6;
     timeline.forEach((item, idx) => {
       const rowIdx = startRow + idx;
@@ -1481,7 +1662,7 @@ async function downloadExcel() {
 
     const lastDataRow = startRow + timeline.length + extraCount - 1;
     const avgRowIdx = lastDataRow + 1;
-    const conductedTests = getAllConductedTests();
+    const conductedTests = getAllConductedTests(secFilter);
     const avgVal = (k) => conductedTests.length ? Math.round((conductedTests.reduce((s, r) => s + r[k], 0) / conductedTests.length) * 10) / 10 : "";
     const colsMap = [
       [4, "D", "total"], [5, "E", "completed"], [6, "F", "pending"],
@@ -1652,7 +1833,7 @@ async function downloadExcel() {
     const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `SSC_${safeSlug(state.academicYear)}_100_Days_Action_Plan_${safeSlug(state.school.name)}.xlsx`;
+    a.download = `SSC_${safeSlug(state.academicYear)}${secFilter === "all" ? "" : `_Sec_${safeSlug(secFilter)}`}_100_Days_Action_Plan_${safeSlug(state.school.name)}.xlsx`;
     a.click();
     URL.revokeObjectURL(a.href);
     showToast("Excel file downloaded with both sheets & live formulas!", "success");
@@ -1938,6 +2119,27 @@ document.getElementById("yearSwitcher").addEventListener("change", (e) => {
   showToast(`Switched to Academic Year ${state.academicYear}.`, "info");
 });
 
+["entrySectionFilter", "gradeSectionFilter", "sheet1SectionFilter", "sheet2SectionFilter", "rosterSectionFilter"].forEach((id) => {
+  document.getElementById(id).addEventListener("change", (e) => {
+    activeSection = e.target.value;
+    updateDynamicLabels();
+    if (id === "entrySectionFilter") renderEntryTab();
+    if (id === "gradeSectionFilter") renderGradesTab();
+    if (id === "sheet1SectionFilter") renderSheet1Tab();
+    if (id === "sheet2SectionFilter") renderSheet2Tab();
+    if (id === "rosterSectionFilter") renderSettingsTab();
+  });
+});
+
+document.getElementById("btnAddSection").addEventListener("click", () => {
+  const next = getNextSectionLetter(getSections());
+  state.sections.push(next);
+  saveState();
+  updateDynamicLabels();
+  renderSettingsTab();
+  showToast(`Added Section ${next}! You can now map students to it below.`, "success");
+});
+
 document.getElementById("btnNewYear").addEventListener("click", () => {
   if (!confirmDiscardIfDirty()) return;
   const suggestion = (() => {
@@ -1959,6 +2161,8 @@ document.getElementById("btnNewYear").addEventListener("click", () => {
     school: cloneObj(state.school),
     notes: "• Strongest Subject: \n• Subject Needing Immediate Focus (High Blooming Stars): \n• Action Plan for Next Slip Test: ",
     subjects: copiedSubjects,
+    sections: ["A"],
+    studentSections: { 0: "A" },
     holidays: [],
     students: ["Student 1"],
     tests: createEmptyTests(copiedSubjects)
@@ -2095,11 +2299,14 @@ document.getElementById("btnAddStudent").addEventListener("click", () => {
     return showToast(`"${name}" is already in the student list.`, "error");
   }
   state.students.push(name);
+  const newIdx = state.students.length - 1;
+  const chosenSec = document.getElementById("newStudentSection")?.value || getSections()[0];
+  state.studentSections[newIdx] = chosenSec;
   inp.value = "";
   saveState();
   updateDynamicLabels();
   renderSettingsTab();
-  showToast(`Added "${name}".`, "success");
+  showToast(`Added "${name}" to Section ${chosenSec}.`, "success");
 });
 
 document.getElementById("newStudentName").addEventListener("keydown", (e) => {
