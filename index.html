@@ -272,8 +272,10 @@
           <div class="form-stack">
             <label>Active Academic Year
               <div class="btn-row" style="width:100%;">
-                <select id="yearSwitcher" style="flex:1;"></select>
-                <button type="button" class="btn btn-sm btn-secondary" id="btnNewYear">+ New Year</button>
+                <select id="yearSwitcher" style="flex:1; min-width:110px;"></select>
+                <button type="button" class="btn btn-sm btn-secondary" id="btnRenameYear" title="Rename active academic year">Rename</button>
+                <button type="button" class="btn btn-sm btn-danger-ghost" id="btnDeleteYear" title="Delete active academic year">Delete</button>
+                <button type="button" class="btn btn-sm btn-primary" id="btnNewYear">+ New Year</button>
               </div>
             </label>
             <label>School Name <input type="text" id="settingSchoolName" maxlength="100" /></label>
