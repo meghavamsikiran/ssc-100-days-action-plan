@@ -1117,12 +1117,15 @@ function renderDateError() {
     errEl.textContent = draftDateError;
     errEl.className = "field-error";
     dateDisplay.classList.add("is-invalid");
+    dateDisplay.setAttribute("aria-invalid", "true");
     return;
   }
   dateDisplay.classList.remove("is-invalid");
+  dateDisplay.setAttribute("aria-invalid", "false");
   const holiday = draftDate ? (state.holidays || []).find((h) => h.date === draftDate) : null;
   if (holiday) {
-    errEl.textContent = `⚠ ${formatDateDMY(draftDate)} is a holiday (${holiday.label}). You can still save if a Slip Test was conducted on this date.`;
+    const cleanLabel = holiday.label.replace(/^[—\s]+|[—\s]+$/g, "");
+    errEl.textContent = `⚠ ${formatDateDMY(draftDate)} is a holiday (${cleanLabel}). You can still save if a Slip Test was conducted on this date.`;
     errEl.className = "field-warning";
   } else {
     errEl.textContent = "";
@@ -1286,6 +1289,13 @@ function renderEntryTab() {
     tbody.innerHTML = `<tr><td colspan="6" style="padding:18px;color:#64748b;">No student matches "<strong>${escapeHtml(entrySearch.trim())}</strong>".</td></tr>`;
     return;
   }
+  if (allSecIndices.length === 0) {
+    const colSpan = 5 + subjects.length + (showSecCol ? 1 : 0);
+    tbody.innerHTML = `<tr><td colspan="${colSpan}" style="padding:18px;color:#64748b;">No students mapped to ${escapeHtml(secLabel)} yet.</td></tr>`;
+  } else if (visibleIndices.length === 0 && gradeSearch.trim()) {
+    const colSpan = 5 + subjects.length + (showSecCol ? 1 : 0);
+    tbody.innerHTML = `<tr><td colspan="${colSpan}" style="padding:18px;color:#64748b;">No student matches "<strong>${escapeHtml(gradeSearch.trim())}</strong>".</td></tr>`;
+  }
   visibleIndices.forEach((idx) => {
     const studentName = state.students[idx];
     const secBadge = showSecBadge ? ` <span class="sec-badge">${escapeHtml(getStudentSection(idx))}</span>` : "";
@@ -1314,11 +1324,11 @@ function renderEntryTab() {
       <td class="col-name">${escapeHtml(studentName)}${secBadge}</td>
       <td>
         <div class="mark-control">
-          <input type="text" class="mark-input ${hasErr ? "is-invalid" : ""}" inputmode="numeric" maxlength="3" enterkeyhint="next" placeholder="0–${maxM}"
-            aria-label="Marks for ${escapeHtml(studentName)}"
+          <input type="text" id="mark-${idx}" name="mark-${idx}" class="mark-input ${hasErr ? "is-invalid" : ""}" inputmode="numeric" maxlength="3" enterkeyhint="next" placeholder="0–${maxM}"
+            aria-label="Marks for ${escapeHtml(studentName)}" aria-invalid="${hasErr ? "true" : "false"}"
             value="${escapeHtml(rawVal)}" data-idx="${idx}" ${isEditing ? "" : "disabled"} />
           <button type="button" class="ab-btn ${v.valid && v.type === "ab" ? "active" : ""}" data-ab-idx="${idx}"
-            aria-label="Mark ${escapeHtml(studentName)} absent" ${isEditing ? "" : "disabled"}>AB</button>
+            aria-label="Mark ${escapeHtml(studentName)} absent" aria-pressed="${v.valid && v.type === "ab" ? "true" : "false"}" ${isEditing ? "" : "disabled"}>AB</button>
         </div>
       </td>
       <td class="cell-pct">${pctText}</td>
@@ -1367,8 +1377,15 @@ function renderEntryTab() {
         const v = validateRawMark(trimmed, maxM);
         draftErrors[idx] = v.error;
         e.target.classList.add("is-invalid");
+        e.target.setAttribute("aria-invalid", "true");
         updateRowAndDraftStats(idx, e.target.closest("tr"));
         renderValidationBanner();
+      } else if (trimmed !== "") {
+        const v = validateRawMark(trimmed, maxM);
+        if (v.valid && (v.type === "num" || v.type === "ab") && e.target.value !== v.normalized) {
+          e.target.value = v.normalized;
+          draftMarks[idx] = v.normalized;
+        }
       }
     });
 
@@ -1420,7 +1437,12 @@ function updateRowAndDraftStats(idx, tr) {
   const hasErr = Boolean(draftErrors[idx]);
   const overall = computeStudentGrades(idx, "all", isEditing);
 
-  tr.querySelector(".ab-btn").classList.toggle("active", v.valid && v.type === "ab");
+  const isAb = v.valid && v.type === "ab";
+  const abBtn = tr.querySelector(".ab-btn");
+  abBtn.classList.toggle("active", isAb);
+  abBtn.setAttribute("aria-pressed", isAb ? "true" : "false");
+  const markInp = tr.querySelector(".mark-input");
+  if (markInp) markInp.setAttribute("aria-invalid", hasErr ? "true" : "false");
   tr.querySelector(".cell-pct").textContent =
     v.valid && v.type === "num" ? formatPct((v.value / maxM) * 100) : "—";
 
@@ -1522,6 +1544,13 @@ function renderGradesTab() {
     banner.className = "inline-alert hidden";
   }
 
+  if (allSecIndices.length === 0) {
+    const colSpan = 5 + subjects.length + (showSecCol ? 1 : 0);
+    tbody.innerHTML = `<tr><td colspan="${colSpan}" style="padding:18px;color:#64748b;">No students mapped to ${escapeHtml(secLabel)} yet.</td></tr>`;
+  } else if (visibleIndices.length === 0 && gradeSearch.trim()) {
+    const colSpan = 5 + subjects.length + (showSecCol ? 1 : 0);
+    tbody.innerHTML = `<tr><td colspan="${colSpan}" style="padding:18px;color:#64748b;">No student matches "<strong>${escapeHtml(gradeSearch.trim())}</strong>".</td></tr>`;
+  }
   visibleIndices.forEach((idx) => {
     const name = state.students[idx];
     const g = computeStudentGrades(idx, gradeScope, false, gradeSubject);
@@ -1659,12 +1688,14 @@ function renderSheet2Tab() {
     const tests = allConducted.filter((t) => t.subject === subj.key);
     const count = tests.length;
     const avg = (k) => (count > 0 ? formatAvg(tests.reduce((s, r) => s + r[k], 0) / count) : "");
+    const scales = [...new Set(tests.map((t) => t.maxMarks))].sort((a, b) => a - b);
+    const scaleNote = scales.some((m) => m !== getMaxMarks()) ? ` <span class="sub-meta">(Max ${scales.join(", ")})</span>` : "";
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td>${i + 1}</td>
       <td><strong>${count}</strong></td>
       <td>${subj.maxST}</td>
-      <td class="left"><strong>${escapeHtml(subj.name)}</strong></td>
+      <td class="left"><strong>${escapeHtml(subj.name)}</strong>${scaleNote}</td>
       <td>${avg("total")}</td>
       <td>${avg("completed")}</td>
       <td>${avg("pending")}</td>
@@ -1936,8 +1967,10 @@ function getActiveSchoolProfileIndex() {
 function renderSettingsTab() {
   const urlInp = document.getElementById("cloudSyncUrlInput");
   if (urlInp) urlInp.value = getCloudUrl();
+  const pullBtn = document.getElementById("btnCloudPull");
+  if (pullBtn) pullBtn.disabled = !getCloudUrl();
   if (!getCloudUrl()) {
-    setCloudStatus("Data is currently saved locally in this browser. Connect a Google Sheet above to sync across all devices automatically.", "info", "Not Connected", "badge-empty");
+    setCloudStatus("Data is currently saved locally in this browser. Connect a Google Sheet below under Advanced Sync Settings to sync across all devices automatically.", "info", "Not Connected", "badge-empty");
   }
 
   const yearSel = document.getElementById("yearSwitcher");
@@ -1995,6 +2028,13 @@ function renderSettingsTab() {
   if (visibleIndices.length === 0 && rosterSearch.trim()) {
     grid.innerHTML = `<p class="muted">No student matches "<strong>${escapeHtml(rosterSearch.trim())}</strong>".</p>`;
     return;
+  }
+  if (allSecIndices.length === 0) {
+    const colSpan = 5 + subjects.length + (showSecCol ? 1 : 0);
+    tbody.innerHTML = `<tr><td colspan="${colSpan}" style="padding:18px;color:#64748b;">No students mapped to ${escapeHtml(secLabel)} yet.</td></tr>`;
+  } else if (visibleIndices.length === 0 && gradeSearch.trim()) {
+    const colSpan = 5 + subjects.length + (showSecCol ? 1 : 0);
+    tbody.innerHTML = `<tr><td colspan="${colSpan}" style="padding:18px;color:#64748b;">No student matches "<strong>${escapeHtml(gradeSearch.trim())}</strong>".</td></tr>`;
   }
   visibleIndices.forEach((idx) => {
     const name = state.students[idx];
@@ -2348,9 +2388,11 @@ async function downloadExcel() {
 
     const keyRowIdx = avgRowIdx + 1;
     ws1.mergeCells(`A${keyRowIdx}:J${keyRowIdx}`);
+    const allScales = [...new Set(conductedTests.map((t) => t.maxMarks))].sort((a, b) => a - b);
+    const mixedScaleNote = allScales.some((m) => m !== maxM) ? `  |  Mixed scales: Max ${allScales.join(", ")}` : "";
     ws1.getCell(`A${keyRowIdx}`).value = strength === 0
       ? `Highlight Key (Strength 0): No students in this section.`
-      : `Highlight Key (Monochrome Print Friendly, Strength ${strength}):  Shaded Box = High Blooming Stars (≥${th.blooming}, needs focus)  |  Underlined = Top Shining Stars (≥${th.shining})  |  Bold Absent = Absent ≥${th.absent} students`;
+      : `Highlight Key (Monochrome Print Friendly, Strength ${strength}):  Shaded Box = High Blooming Stars (≥${th.blooming}, needs focus)  |  Underlined = Top Shining Stars (≥${th.shining})  |  Bold Absent = Absent ≥${th.absent} students${mixedScaleNote}`;
     ws1.getCell(`A${keyRowIdx}`).font = { italic: true, size: 9, color: { argb: "FF374151" } };
     ws1.getCell(`A${keyRowIdx}`).alignment = { horizontal: "center", vertical: "middle" };
 
@@ -2543,6 +2585,10 @@ function activateTab(target, pushHistory = false) {
       history.replaceState(null, "", `#${tab}`);
     }
   }
+  const activeBtn = document.querySelector(`.tab-btn[data-tab="${tab}"]`);
+  if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
+    try { activeBtn.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" }); } catch { /* ignore */ }
+  }
   if (tab === "entry") {
     if (!isDirty) loadDraftForCurrentST();
     renderEntryTab();
@@ -2654,6 +2700,13 @@ document.getElementById("stDateDisplay").addEventListener("input", (e) => {
   renderDateError();
   renderValidationBanner();
   updateEntryButtons();
+});
+
+document.getElementById("stDateDisplay").addEventListener("blur", (e) => {
+  if (draftDate && !draftDateError) {
+    draftDateText = formatDateDMY(draftDate);
+    e.target.value = draftDateText;
+  }
 });
 
 function handleEditTest() {
@@ -2971,7 +3024,7 @@ document.getElementById("btnAddSchool").addEventListener("click", () => {
   const udiseRaw = prompt(`Enter 11-digit UDISE Number for "${name}":`);
   if (udiseRaw === null) return;
   const udise = udiseRaw.trim().slice(0, 30);
-  if (!/^\d{11}$/.test(udise)) return showToast("UDISE number must be exactly 11 digits.", "error");
+  if (!/^\d{11}$/.test(udise) || /^0+$/.test(udise)) return showToast("UDISE number must be 11 valid digits.", "error");
   const list = ensureSchoolsDirectory();
   if (list.some((s) => s.udise.toLowerCase() === udise.toLowerCase())) {
     return showToast(`A school with UDISE "${udise}" is already saved.`, "error");
@@ -3011,7 +3064,7 @@ document.getElementById("btnSaveSchool").addEventListener("click", () => {
   const maxMRaw = document.getElementById("settingMaxMarks").value.trim();
   const maxM = Number(maxMRaw);
   if (!name) return showToast("School name cannot be empty.", "error");
-  if (!/^\d{11}$/.test(udise)) return showToast("UDISE number must be exactly 11 digits.", "error");
+  if (!/^\d{11}$/.test(udise) || /^0+$/.test(udise)) return showToast("UDISE number must be 11 valid digits.", "error");
   if (!maxMRaw || !Number.isInteger(maxM) || maxM < 5 || maxM > 100) {
     return showToast("Max Marks must be a whole number between 5 and 100.", "error");
   }
@@ -3025,15 +3078,14 @@ document.getElementById("btnSaveSchool").addEventListener("click", () => {
     list[activeIdx].udise = udise;
   }
   const prevMaxM = getMaxMarks();
-  let lockedExistingCount = 0;
+  let keptExistingCount = 0;
   if (maxM !== prevMaxM) {
     getSubjects().forEach((subj) => {
       for (let st = 1; st <= subj.maxST; st++) {
         const t = state.tests[subj.key]?.[st];
-        if (t && t.maxMarks === undefined && Object.keys(t.marks || {}).length > 0) {
-          t.maxMarks = prevMaxM;
-          lockedExistingCount++;
-        }
+        if (!t || Object.keys(t.marks || {}).length === 0) continue;
+        if (t.maxMarks === undefined) t.maxMarks = prevMaxM;
+        if (t.maxMarks !== maxM) keptExistingCount++;
       }
     });
   }
@@ -3048,8 +3100,8 @@ document.getElementById("btnSaveSchool").addEventListener("click", () => {
     schSel.innerHTML = list.map((sc, i) => `<option value="${i}">${escapeHtml(sc.name)} (${escapeHtml(sc.udise)})</option>`).join("");
     schSel.value = String(activeIdx);
   }
-  if (lockedExistingCount > 0) {
-    showToast(`Settings saved! New tests use max ${maxM}. ${pluralTests(lockedExistingCount)} already saved kept max ${prevMaxM}.`, "success");
+  if (keptExistingCount > 0) {
+    showToast(`Settings saved! New tests use max ${maxM}. ${pluralTests(keptExistingCount)} already saved kept their original max marks.`, "success");
   } else {
     showToast("School & settings saved!", "success");
   }
@@ -3126,10 +3178,19 @@ document.getElementById("btnAddHoliday").addEventListener("click", () => {
     if (!confirm(`Holiday date ${formatDateDMY(iso)} is outside Academic Year ${state.academicYear}. Add it anyway?`)) return;
   }
   const formattedLabel = label.startsWith("—") ? label : `— ${label.toUpperCase()} —`;
-  if (state.holidays.some((h) => h.date === iso && h.label.toLowerCase() === formattedLabel.toLowerCase())) {
-    return showToast("That holiday is already added for this date.", "error");
+  const existingOnDate = state.holidays.findIndex((h) => h.date === iso);
+  if (existingOnDate !== -1) {
+    const existing = state.holidays[existingOnDate];
+    if (existing.label.toLowerCase() === formattedLabel.toLowerCase()) {
+      return showToast("That holiday is already added for this date.", "error");
+    }
+    if (!confirm(`${formatDateDMY(iso)} already has holiday "${existing.label}". Replace it with "${formattedLabel}"?`)) {
+      return;
+    }
+    state.holidays[existingOnDate] = { date: iso, label: formattedLabel };
+  } else {
+    state.holidays.push({ date: iso, label: formattedLabel });
   }
-  state.holidays.push({ date: iso, label: formattedLabel });
   state.holidays = normalizeHolidays(state.holidays);
   document.getElementById("newHolidayDate").value = "";
   document.getElementById("newHolidayLabel").value = "";
@@ -3315,6 +3376,8 @@ document.getElementById("btnCloudDisconnect").addEventListener("click", () => {
   if (!confirm("Disconnect Google Sheet sync? Your local data stays safe in this browser.")) return;
   clearTimeout(cloudPushTimer);
   cloudPushTimer = null;
+  const pullBtn = document.getElementById("btnCloudPull");
+  if (pullBtn) pullBtn.disabled = true;
   safeStorageSet(CLOUD_URL_KEY, "__DISCONNECTED__");
   document.getElementById("cloudSyncUrlInput").value = "";
   setCloudStatus("Disconnected. Data is now saved locally in this browser only.", "info", "Not Connected", "badge-empty");
