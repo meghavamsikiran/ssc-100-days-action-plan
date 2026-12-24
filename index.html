@@ -278,25 +278,30 @@
       <div class="panel-card">
         <div class="card-header" style="margin-bottom:6px;">
           <div>
-            <h2>Google Sheets Cloud Sync (Free)</h2>
-            <p class="muted">Connect one free Google Sheet so marks entered at school appear automatically on any teacher's phone or laptop at home.</p>
+            <h2>Cloud Backup Status</h2>
+            <p class="muted">Everything you save (marks, students, sections, schools, holidays, years &amp; notes) is backed up automatically to Google Sheets.</p>
           </div>
-          <span class="badge badge-empty" id="cloudSyncBadge">Not Connected</span>
-        </div>
-        <div class="form-stack">
-          <label>Google Apps Script Web App URL
-            <input type="text" id="cloudSyncUrlInput" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
-          </label>
-          <div class="btn-row">
-            <button type="button" class="btn btn-primary" id="btnCloudSaveUrl">Save &amp; Connect</button>
-            <button type="button" class="btn btn-secondary" id="btnCloudPull">Pull from Sheet</button>
-            <button type="button" class="btn btn-secondary" id="btnCloudPush">Push to Sheet</button>
-            <button type="button" class="btn btn-danger-ghost" id="btnCloudDisconnect">Disconnect</button>
-          </div>
-          <div id="cloudSyncStatus" class="inline-alert inline-alert-info">
-            Data is currently saved locally in this browser. Connect a Google Sheet above to sync across all devices automatically.
+          <div class="card-header-actions">
+            <span class="badge badge-empty" id="cloudSyncBadge">Not Connected</span>
+            <button type="button" class="btn btn-sm btn-secondary" id="btnCloudPull">Refresh Data</button>
           </div>
         </div>
+        <div id="cloudSyncStatus" class="inline-alert inline-alert-info">
+          Checking cloud backup status...
+        </div>
+        <details style="margin-top:8px;">
+          <summary class="muted" style="cursor:pointer;font-weight:600;">Advanced Sync Settings (Admin only)</summary>
+          <div class="form-stack" style="margin-top:10px;">
+            <label>Google Apps Script Web App URL
+              <input type="text" id="cloudSyncUrlInput" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+            </label>
+            <div class="btn-row">
+              <button type="button" class="btn btn-sm btn-primary" id="btnCloudSaveUrl">Save &amp; Connect</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="btnCloudPush">Push to Sheet</button>
+              <button type="button" class="btn btn-sm btn-danger-ghost" id="btnCloudDisconnect">Disconnect</button>
+            </div>
+          </div>
+        </details>
       </div>
       <div class="two-col">
         <div class="panel-card">
