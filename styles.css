@@ -153,6 +153,9 @@ html, body {
   gap: 12px;
   align-items: start;
 }
+.controls-card-4 {
+  grid-template-columns: 1.3fr 0.85fr 1fr 0.75fr;
+}
 
 .control-group label {
   display: block;
@@ -467,8 +470,8 @@ th.col-sno, td.col-sno { width: 52px; font-weight: 600; color: var(--muted); }
 }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .inline-input { width: 210px !important; }
-.short-input { width: 96px !important; }
-.short-date-input { width: 132px !important; }
+.short-input { width: 126px !important; }
+.short-date-input { width: 158px !important; }
 .two-col-tight {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -549,6 +552,57 @@ th.col-sno, td.col-sno { width: 52px; font-weight: 600; color: var(--muted); }
   color: var(--muted);
   font-weight: 500;
   margin-top: 2px;
+}
+
+.section-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.section-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--primary-soft);
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.section-chip span.sec-count {
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--muted);
+}
+.section-chip button {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.section-chip button:hover:not(:disabled) { color: var(--red); }
+.section-chip button:disabled { opacity: 0.35; cursor: not-allowed; }
+.roster-sec-select {
+  width: auto !important;
+  min-width: 58px;
+  padding: 3px 6px !important;
+  font-size: 12px !important;
+  font-weight: 700;
+  border-radius: 6px !important;
+}
+.sec-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 
 .roster-grid {
@@ -692,7 +746,8 @@ input[type="date"]:disabled,
 }
 
 @media (max-width: 768px) {
-  .controls-card { grid-template-columns: 1fr; }
+  .controls-card,
+  .controls-card-4 { grid-template-columns: 1fr; }
   .st-summary-chip { margin-top: 0; }
   .two-col { grid-template-columns: 1fr; }
   .header-inner { padding: 10px 12px; }
