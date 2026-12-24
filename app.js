@@ -2,6 +2,7 @@
 const STORE_KEY = "ssc_action_plan_store_v3";
 const LEGACY_STORAGE_KEY = "ssc2027_action_plan_v1";
 const CLOUD_URL_KEY = "ssc_gsheet_webapp_url_v1";
+const DEFAULT_CLOUD_URL = "https://script.google.com/macros/s/AKfycbwYbXr61C-HNMVU3iNCmNnWW26eJAyUh91Cxht0CKgqe5Y31KXgrEQ8qTFwG4Aom6Vq2Q/exec";
 
 const DEFAULT_SUBJECTS = [
   { key: "TELUGU", name: "TELUGU", short: "TEL", maxST: 9 },
@@ -404,7 +405,9 @@ let draftDateError = "";
 let cloudPushTimer = null;
 
 function getCloudUrl() {
-  return (localStorage.getItem(CLOUD_URL_KEY) || "").trim();
+  const saved = localStorage.getItem(CLOUD_URL_KEY);
+  if (saved === "__DISCONNECTED__") return "";
+  return (saved || DEFAULT_CLOUD_URL || "").trim();
 }
 
 function setCloudStatus(msg, type = "info", badgeText = null, badgeCls = null) {
@@ -2952,7 +2955,7 @@ document.getElementById("btnCloudPush").addEventListener("click", async () => {
 document.getElementById("btnCloudDisconnect").addEventListener("click", () => {
   if (!getCloudUrl()) return;
   if (!confirm("Disconnect Google Sheet sync? Your local data stays safe in this browser.")) return;
-  localStorage.removeItem(CLOUD_URL_KEY);
+  localStorage.setItem(CLOUD_URL_KEY, "__DISCONNECTED__");
   document.getElementById("cloudSyncUrlInput").value = "";
   setCloudStatus("Disconnected. Data is now saved locally in this browser only.", "info", "Not Connected", "badge-empty");
   showToast("Disconnected from Google Sheet.", "info");
