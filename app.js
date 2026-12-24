@@ -1,8 +1,8 @@
-/* SSC 2027 - 100 Days Action Plan Web App */
-const STORAGE_KEY = "ssc2027_action_plan_v1";
-const MAX_MARKS = 20;
+/* 100 Days Action Plan — Multi-Year, Configurable Subjects & Slip Tests */
+const STORE_KEY = "ssc_action_plan_store_v3";
+const LEGACY_STORAGE_KEY = "ssc2027_action_plan_v1";
 
-const SUBJECTS = [
+const DEFAULT_SUBJECTS = [
   { key: "TELUGU", name: "TELUGU", short: "TEL", maxST: 9 },
   { key: "HINDI (L2)", name: "HINDI (L2)", short: "HIN", maxST: 8 },
   { key: "ENGLISH", name: "ENGLISH", short: "ENG", maxST: 7 },
@@ -19,20 +19,13 @@ const DEFAULT_STUDENTS = [
   "V.Y.S.Rajasekhar", "A.Shyam Kishore", "K.Yeswanth", "G.Ashok"
 ];
 
-const DEFAULT_DATES = {
-  1: "2026-12-07",
-  2: "2026-12-14",
-  3: "2026-12-21",
-  4: "2026-12-28",
-  5: "2027-01-18",
-  6: "2027-01-25",
-  7: "2027-02-01",
-  8: "2027-02-22",
-  9: "2027-03-08"
+const LEGACY_DEFAULT_DATES = {
+  1: "2026-12-07", 2: "2026-12-14", 3: "2026-12-21",
+  4: "2026-12-28", 5: "2027-01-18", 6: "2027-01-25",
+  7: "2027-02-01", 8: "2027-02-22", 9: "2027-03-08"
 };
 
-// Exact holiday rows from Sheet 1 (1. Daily Slip Test Log)
-const HOLIDAYS = [
+const DEFAULT_HOLIDAYS_2026_27 = [
   { date: "2026-12-06", label: "— SUNDAY (Holiday) —" },
   { date: "2026-12-12", label: "— 2nd SATURDAY (Holiday) —" },
   { date: "2026-12-13", label: "— SUNDAY (Holiday) —" },
@@ -65,136 +58,92 @@ const HOLIDAYS = [
   { date: "2027-03-14", label: "— SUNDAY (Holiday) —" }
 ];
 
-function createDefaultState() {
-  const tests = {};
-  SUBJECTS.forEach((s) => {
-    tests[s.key] = {};
-    for (let i = 1; i <= s.maxST; i++) {
-      tests[s.key][i] = { date: "", marks: {} };
-    }
-  });
-  // Pre-fill example data from user's Image 2 (TELUGU ST-1 only)
-  tests["TELUGU"][1] = {
-    date: "2026-12-07",
-    marks: {
-      0: "19",
-      1: "18",
-      2: "15",
-      3: "AB",
-      4: "12",
-      5: "6",
-      6: "5"
-    }
-  };
+// ---------- Helpers ----------
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
+function getSubjects() {
+  return state.subjects;
+}
+
+function getMaxMarks() {
+  return Math.max(5, Math.min(100, Number(state.maxMarks) || 20));
+}
+
+// Dynamic cutoffs scaled from maxMarks: for 20 marks -> Blooming 0-9, Rising 10-16, Shining 17-20
+function getMarkCutoffs() {
+  const maxM = getMaxMarks();
+  if (maxM === 20) return { bloomingMax: 9, risingMin: 10, risingMax: 16, shiningMin: 17 };
+  const bloomingMax = Math.floor(maxM * 0.45);
+  const risingMax = Math.floor(maxM * 0.8);
   return {
-    school: {
-      name: "ZPHS Madugula",
-      udise: "28170301007"
-    },
-    notes: "• Strongest Subject: \n• Subject Needing Immediate Focus (High Blooming Stars): \n• Action Plan for Next Slip Test: ",
-    students: [...DEFAULT_STUDENTS],
-    tests
+    bloomingMax,
+    risingMin: bloomingMax + 1,
+    risingMax,
+    shiningMin: risingMax + 1
   };
 }
 
-let state = loadState();
-let activeSubject = "TELUGU";
-let activeST = 1;
-let gradeScope = "all"; // "all" or "1".."9"
-
-// Draft editing state for Save / Cancel / Edit workflow
-let isEditing = false;
-let isDirty = false;
-let draftDate = "";
-let draftMarks = {};
-let draftErrors = {}; // idx -> error message string
-
-function cloneMarks(obj) {
-  return JSON.parse(JSON.stringify(obj || {}));
+function getMaxPlannedSTOfAnySubject() {
+  return Math.max(1, ...getSubjects().map((s) => s.maxST));
 }
 
-function getSavedTest(subjectKey, stNum) {
-  return state.tests[subjectKey]?.[stNum] || { date: "", marks: {} };
+function getTotalPlannedST() {
+  return getSubjects().reduce((sum, s) => sum + s.maxST, 0);
 }
 
-function loadDraftForCurrentST() {
-  const saved = getSavedTest(activeSubject, activeST);
-  const stats = computeSTStats(activeSubject, activeST);
-  draftDate = saved.date || "";
-  draftMarks = cloneMarks(saved.marks);
-  draftErrors = {};
-  isDirty = false;
-  // If already saved (has marks/AB), open locked with Edit button; if empty, open ready to edit
-  isEditing = !stats.hasActivity;
+function getHighlightThresholds(strength) {
+  const s = Math.max(1, Number(strength) || 19);
+  return {
+    absent: Math.max(3, Math.ceil(s * 0.15)),
+    blooming: Math.max(5, Math.ceil(s * 0.25)),
+    shining: Math.max(10, Math.ceil(s * 0.5))
+  };
 }
 
-function loadState() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createDefaultState();
-    const parsed = JSON.parse(raw);
-    if (!parsed || !parsed.tests || !parsed.students) return createDefaultState();
-
-    // One-time cleanup: remove old pre-filled DEFAULT_DATES from empty STs
-    // (never touches STs that have any marks/AB entered)
-    if (!localStorage.getItem("ssc2027_cleared_default_dates_v1")) {
-      SUBJECTS.forEach((s) => {
-        for (let i = 1; i <= s.maxST; i++) {
-          const t = parsed.tests[s.key]?.[i];
-          if (t && Object.keys(t.marks || {}).length === 0 && t.date === DEFAULT_DATES[i]) {
-            t.date = "";
-          }
-        }
-      });
-      localStorage.setItem("ssc2027_cleared_default_dates_v1", "1");
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
-    }
-    return parsed;
-  } catch {
-    return createDefaultState();
-  }
+function pluralTests(n) {
+  return `${n} ${n === 1 ? "Test" : "Tests"}`;
 }
 
-function saveState() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+function formatAvg(val) {
+  if (val === "" || val === null || val === undefined || Number.isNaN(val)) return "";
+  const rounded = Math.round(val * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
-function showToast(msg, type = "info") {
-  const el = document.getElementById("toast");
-  el.textContent = msg;
-  el.className = `toast toast-${type}`;
-  clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.add("hidden"), 3200);
+function formatPct(pct) {
+  if (pct === null || pct === undefined || Number.isNaN(pct)) return "—";
+  const rounded = Math.round(pct * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
 }
 
-function showImportStatus(msg, type = "info") {
-  const banner = document.getElementById("importStatusBanner");
-  if (!banner) return;
-  banner.textContent = msg;
-  banner.className = `inline-alert inline-alert-${type}`;
+function isValidISODate(str) {
+  if (typeof str !== "string") return false;
+  const m = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const yyyy = Number(m[1]), mm = Number(m[2]), dd = Number(m[3]);
+  if (mm < 1 || mm > 12 || dd < 1 || dd > 31 || yyyy < 2000 || yyyy > 2100) return false;
+  const d = new Date(yyyy, mm - 1, dd);
+  return d.getFullYear() === yyyy && d.getMonth() === mm - 1 && d.getDate() === dd;
 }
 
-// Strict validator: allows blank (pending), AB/ab, or numeric value strictly between 0 and 20
-function validateRawMark(val) {
-  if (val === undefined || val === null) return { valid: true, type: "empty", normalized: "" };
-  const s = String(val).trim();
-  if (s === "") return { valid: true, type: "empty", normalized: "" };
-  if (s.toUpperCase() === "AB") return { valid: true, type: "ab", normalized: "AB" };
-  if (/^-?\d+(\.\d+)?$/.test(s)) {
-    const num = Number(s);
-    if (num < 0) return { valid: false, error: "Marks cannot be less than 0." };
-    if (num > MAX_MARKS) return { valid: false, error: `Marks cannot be more than ${MAX_MARKS}.` };
-    return { valid: true, type: "num", value: num, normalized: String(num) };
-  }
-  return { valid: false, error: `Enter marks (0–${MAX_MARKS}) or AB only.` };
+function isoToExcelDate(iso) {
+  if (!isValidISODate(iso)) return "";
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
 }
 
 function parseDMYToISO(str) {
   if (!str) return "";
-  const s = str.trim();
+  const s = String(str).trim();
   if (s === "") return "";
-  const m = s.match(/^(\d{2})[-\/\s.](\d{2})[-\/\s.](\d{4})$/);
+  const m = s.match(/^(\d{1,2})[-\/\s.](\d{1,2})[-\/\s.](\d{4})$/);
   if (!m) return null;
   const dd = Number(m[1]), mm = Number(m[2]), yyyy = Number(m[3]);
   if (mm < 1 || mm > 12 || dd < 1 || dd > 31 || yyyy < 2000 || yyyy > 2100) return null;
@@ -205,105 +154,316 @@ function parseDMYToISO(str) {
 
 function formatDateDMY(iso) {
   if (!iso) return "";
-  const parts = iso.split("-");
+  const parts = String(iso).split("-");
   if (parts.length !== 3) return iso;
   return `${parts[2]}-${parts[1]}-${parts[0]}`;
 }
 
-function parseMark(val) {
-  if (val === undefined || val === null) return { type: "empty" };
-  const s = String(val).trim().toUpperCase();
-  if (s === "") return { type: "empty" };
-  if (s === "AB") return { type: "ab" };
-  const num = Number(s);
-  if (!Number.isNaN(num) && num >= 0 && num <= MAX_MARKS) {
-    return { type: "num", value: num };
-  }
-  return { type: "empty" };
+function cloneObj(o) {
+  return JSON.parse(JSON.stringify(o));
 }
 
-function getTestCategory(num) {
-  if (num >= 17) return { label: "Shining Stars", cls: "badge-shining" };
-  if (num >= 10) return { label: "Raising Stars", cls: "badge-rising" };
-  return { label: "Blooming Stars", cls: "badge-blooming" };
-}
-
-// Compute stats for one Slip Test
-function computeSTStats(subjectKey, stNum) {
-  const test = state.tests[subjectKey]?.[stNum] || { date: "", marks: {} };
-  const total = state.students.length;
-  let completed = 0;
-  let absent = 0;
-  let pending = 0;
-  let blooming = 0;
-  let raising = 0;
-  let shining = 0;
-
-  for (let idx = 0; idx < total; idx++) {
-    const p = parseMark(test.marks[idx]);
-    if (p.type === "ab") {
-      absent++;
-    } else if (p.type === "num") {
-      completed++;
-      if (p.value <= 9) blooming++;
-      else if (p.value <= 16) raising++;
-      else shining++;
-    } else {
-      pending++;
+function createEmptyTests(subjects) {
+  const tests = {};
+  subjects.forEach((s) => {
+    tests[s.key] = {};
+    for (let i = 1; i <= s.maxST; i++) {
+      tests[s.key][i] = { date: "", marks: {} };
     }
+  });
+  return tests;
+}
+
+function normalizeSubjects(rawSubjects) {
+  if (!Array.isArray(rawSubjects) || rawSubjects.length === 0) return cloneObj(DEFAULT_SUBJECTS);
+  const seen = new Set();
+  const list = [];
+  rawSubjects.forEach((s) => {
+    if (!s || typeof s !== "object") return;
+    const name = String(s.name || s.key || "").trim().toUpperCase();
+    if (!name) return;
+    const key = String(s.key || name).trim().toUpperCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    const short = String(s.short || name.replace(/[^A-Z0-9]/g, "").slice(0, 3) || "SUB").trim().toUpperCase().slice(0, 5);
+    const maxST = Math.max(1, Math.min(25, Math.round(Number(s.maxST) || 6)));
+    list.push({ key, name, short, maxST });
+  });
+  return list.length > 0 ? list : cloneObj(DEFAULT_SUBJECTS);
+}
+
+function normalizeHolidays(rawHolidays) {
+  if (!Array.isArray(rawHolidays)) return [];
+  const seen = new Set();
+  return rawHolidays
+    .filter((h) => h && isValidISODate(h.date) && typeof h.label === "string" && h.label.trim())
+    .map((h) => ({ date: h.date, label: h.label.trim() }))
+    .filter((h) => {
+      const k = `${h.date}|${h.label}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    })
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function normalizeYearData(parsed, fallbackYear = "2026-27") {
+  const subjects = normalizeSubjects(parsed.subjects);
+  const maxMarks = Math.max(5, Math.min(100, Math.round(Number(parsed.maxMarks) || 20)));
+  const academicYear = typeof parsed.academicYear === "string" && parsed.academicYear.trim()
+    ? parsed.academicYear.trim()
+    : fallbackYear;
+  const students = Array.isArray(parsed.students)
+    ? parsed.students.map((n) => String(n ?? "").trim()).filter(Boolean)
+    : [];
+  const tests = createEmptyTests(subjects);
+  if (parsed.tests && typeof parsed.tests === "object") {
+    subjects.forEach((s) => {
+      const srcSubj = parsed.tests[s.key];
+      if (!srcSubj || typeof srcSubj !== "object") return;
+      for (let i = 1; i <= s.maxST; i++) {
+        const t = srcSubj[i] || srcSubj[String(i)];
+        if (t && typeof t === "object") {
+          tests[s.key][i] = {
+            date: isValidISODate(t.date) ? t.date : "",
+            marks: t.marks && typeof t.marks === "object" ? { ...t.marks } : {}
+          };
+        }
+      }
+    });
   }
+  const holidays = parsed.holidays !== undefined
+    ? normalizeHolidays(parsed.holidays)
+    : (academicYear === "2026-27" ? cloneObj(DEFAULT_HOLIDAYS_2026_27) : []);
 
   return {
-    subject: subjectKey,
-    stNum,
-    label: `ST-${stNum}`,
-    date: test.date,
-    total,
-    completed,
-    pending,
-    absent,
-    blooming,
-    raising,
-    shining,
-    hasActivity: completed > 0 || absent > 0
+    academicYear,
+    maxMarks,
+    school: {
+      name: typeof parsed.school?.name === "string" && parsed.school.name.trim() ? parsed.school.name.trim() : "ZPHS Madugula",
+      udise: typeof parsed.school?.udise === "string" && parsed.school.udise.trim() ? parsed.school.udise.trim() : "28170301007"
+    },
+    notes: typeof parsed.notes === "string" ? parsed.notes : "• Strongest Subject: \n• Subject Needing Immediate Focus (High Blooming Stars): \n• Action Plan for Next Slip Test: ",
+    subjects,
+    holidays,
+    students: students.length > 0 ? students : [...DEFAULT_STUDENTS],
+    tests
   };
 }
 
-// Compute student's percentage per subject and overall Grade from Image 3
-// scope: "all" (cumulative across all conducted STs) or numeric string "1".."9" (single ST round)
-function computeStudentGrades(studentIdx, scope = "all") {
+function createDefaultYear2026() {
+  const subjects = cloneObj(DEFAULT_SUBJECTS);
+  const tests = createEmptyTests(subjects);
+  tests["TELUGU"][1] = {
+    date: "2026-12-07",
+    marks: { 0: "19", 1: "18", 2: "15", 3: "AB", 4: "12", 5: "6", 6: "5" }
+  };
+  return {
+    academicYear: "2026-27",
+    maxMarks: 20,
+    school: { name: "ZPHS Madugula", udise: "28170301007" },
+    notes: "• Strongest Subject: \n• Subject Needing Immediate Focus (High Blooming Stars): \n• Action Plan for Next Slip Test: ",
+    subjects,
+    holidays: cloneObj(DEFAULT_HOLIDAYS_2026_27),
+    students: [...DEFAULT_STUDENTS],
+    tests
+  };
+}
+
+function loadStore() {
+  try {
+    const rawV3 = localStorage.getItem(STORE_KEY);
+    if (rawV3) {
+      const parsed = JSON.parse(rawV3);
+      if (parsed && parsed.years && typeof parsed.years === "object") {
+        const yearKeys = Object.keys(parsed.years);
+        if (yearKeys.length > 0) {
+          const years = {};
+          yearKeys.forEach((yk) => { years[yk] = normalizeYearData(parsed.years[yk], yk); });
+          const activeYear = years[parsed.activeYear] ? parsed.activeYear : yearKeys[0];
+          return { version: 3, activeYear, years };
+        }
+      }
+    }
+
+    // Seamless migration from v1/v2 localStorage
+    const rawLegacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (rawLegacy) {
+      const legacy = JSON.parse(rawLegacy);
+      if (legacy && typeof legacy === "object") {
+        const migrated = normalizeYearData(legacy, "2026-27");
+        if (!localStorage.getItem("ssc2027_cleared_default_dates_v1")) {
+          migrated.subjects.forEach((s) => {
+            for (let i = 1; i <= s.maxST; i++) {
+              const t = migrated.tests[s.key]?.[i];
+              if (t && Object.keys(t.marks || {}).length === 0 && t.date === LEGACY_DEFAULT_DATES[i]) {
+                t.date = "";
+              }
+            }
+          });
+        }
+        const s = { version: 3, activeYear: "2026-27", years: { "2026-27": migrated } };
+        localStorage.setItem(STORE_KEY, JSON.stringify(s));
+        return s;
+      }
+    }
+  } catch { /* fall through to default */ }
+
+  const initial = { version: 3, activeYear: "2026-27", years: { "2026-27": createDefaultYear2026() } };
+  localStorage.setItem(STORE_KEY, JSON.stringify(initial));
+  return initial;
+}
+
+let store = loadStore();
+let state = store.years[store.activeYear];
+let activeSubject = state.subjects[0].key;
+let activeST = 1;
+let gradeScope = "all";
+
+// Draft editing state
+let isEditing = false;
+let isDirty = false;
+let draftDate = "";
+let draftMarks = {};
+let draftErrors = {};
+let draftDateError = "";
+
+function saveState() {
+  store.years[store.activeYear] = state;
+  localStorage.setItem(STORE_KEY, JSON.stringify(store));
+}
+
+function getSavedTest(subjectKey, stNum) {
+  if (!state.tests[subjectKey]) state.tests[subjectKey] = {};
+  if (!state.tests[subjectKey][stNum]) state.tests[subjectKey][stNum] = { date: "", marks: {} };
+  return state.tests[subjectKey][stNum];
+}
+
+function ensureValidActiveSelection() {
+  const subj = getSubjects().find((s) => s.key === activeSubject) || getSubjects()[0];
+  activeSubject = subj.key;
+  if (activeST > subj.maxST || activeST < 1) activeST = 1;
+  if (gradeScope !== "all" && Number(gradeScope) > getMaxPlannedSTOfAnySubject()) {
+    gradeScope = "all";
+  }
+}
+
+function loadDraftForCurrentST() {
+  ensureValidActiveSelection();
+  const saved = getSavedTest(activeSubject, activeST);
+  const stats = computeSTStats(activeSubject, activeST);
+  draftDate = saved.date || "";
+  draftMarks = cloneObj(saved.marks || {});
+  draftErrors = {};
+  draftDateError = "";
+  isDirty = false;
+  isEditing = !(stats.hasActivity || Boolean(saved.date));
+}
+
+function showToast(msg, type = "info") {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.className = `toast toast-${type}`;
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add("hidden"), 3400);
+}
+
+function showImportStatus(msg, type = "info") {
+  const banner = document.getElementById("importStatusBanner");
+  if (!banner) return;
+  banner.textContent = msg;
+  banner.className = `inline-alert inline-alert-${type}`;
+}
+
+function validateRawMark(val, maxM = getMaxMarks()) {
+  if (val === undefined || val === null) return { valid: true, type: "empty", normalized: "" };
+  const s = String(val).trim();
+  if (s === "") return { valid: true, type: "empty", normalized: "" };
+  if (s.toUpperCase() === "AB") return { valid: true, type: "ab", normalized: "AB" };
+  if (/^-?\d+$/.test(s)) {
+    const num = Number(s);
+    if (num < 0) return { valid: false, error: "Marks cannot be less than 0." };
+    if (num > maxM) return { valid: false, error: `Marks cannot be more than ${maxM}.` };
+    return { valid: true, type: "num", value: num, normalized: String(num) };
+  }
+  if (/^-?\d+\.\d+$/.test(s)) {
+    return { valid: false, error: `Enter whole marks (0–${maxM}) only — no decimals.` };
+  }
+  return { valid: false, error: `Enter whole marks (0–${maxM}) or AB only.` };
+}
+
+function parseMark(val, maxM = getMaxMarks()) {
+  const v = validateRawMark(val, maxM);
+  if (!v.valid || v.type === "empty") return { type: "empty" };
+  if (v.type === "ab") return { type: "ab" };
+  return { type: "num", value: v.value };
+}
+
+function getTestCategory(num) {
+  const c = getMarkCutoffs();
+  if (num >= c.shiningMin) return { label: "Shining Stars", cls: "badge-shining" };
+  if (num >= c.risingMin) return { label: "Rising Stars", cls: "badge-rising" };
+  return { label: "Blooming Stars", cls: "badge-blooming" };
+}
+
+function computeSTStats(subjectKey, stNum) {
+  const test = getSavedTest(subjectKey, stNum);
+  const total = state.students.length;
+  const c = getMarkCutoffs();
+  let completed = 0, absent = 0, pending = 0, blooming = 0, rising = 0, shining = 0;
+
+  for (let idx = 0; idx < total; idx++) {
+    const p = parseMark(test.marks[idx]);
+    if (p.type === "ab") absent++;
+    else if (p.type === "num") {
+      completed++;
+      if (p.value <= c.bloomingMax) blooming++;
+      else if (p.value <= c.risingMax) rising++;
+      else shining++;
+    } else pending++;
+  }
+
+  return {
+    subject: subjectKey, stNum, label: `ST-${stNum}`, date: test.date || "",
+    total, completed, pending, absent, blooming, rising, shining,
+    isConducted: completed > 0, hasActivity: completed > 0 || absent > 0
+  };
+}
+
+function computeStudentGrades(studentIdx, scope = "all", useDraftForActive = false) {
+  const maxM = getMaxMarks();
+  const subjects = getSubjects();
   const subjectPcts = {};
   const subjectTests = {};
+  const subjectAbsents = {};
   const pctValues = [];
   let failCount = 0;
+  let totalAbsents = 0;
 
-  SUBJECTS.forEach((subj) => {
-    let obtained = 0;
-    let maxPossible = 0;
-    let stCount = 0;
+  subjects.forEach((subj) => {
+    let obtained = 0, maxPossible = 0, stCount = 0, abCount = 0;
+    const readMark = (st) => (useDraftForActive && subj.key === activeSubject && st === activeST)
+      ? draftMarks[studentIdx]
+      : state.tests[subj.key]?.[st]?.marks?.[studentIdx];
 
     if (scope === "all") {
       for (let st = 1; st <= subj.maxST; st++) {
-        const p = parseMark(state.tests[subj.key]?.[st]?.marks?.[studentIdx]);
-        if (p.type === "num") {
-          obtained += p.value;
-          maxPossible += MAX_MARKS;
-          stCount++;
-        }
+        const p = parseMark(readMark(st), maxM);
+        if (p.type === "num") { obtained += p.value; maxPossible += maxM; stCount++; }
+        else if (p.type === "ab") abCount++;
       }
     } else {
       const targetST = Number(scope);
       if (targetST <= subj.maxST) {
-        const p = parseMark(state.tests[subj.key]?.[targetST]?.marks?.[studentIdx]);
-        if (p.type === "num") {
-          obtained = p.value;
-          maxPossible = MAX_MARKS;
-          stCount = 1;
-        }
+        const p = parseMark(readMark(targetST), maxM);
+        if (p.type === "num") { obtained = p.value; maxPossible = maxM; stCount = 1; }
+        else if (p.type === "ab") abCount = 1;
       }
     }
 
     subjectTests[subj.key] = stCount;
+    subjectAbsents[subj.key] = abCount;
+    totalAbsents += abCount;
     if (maxPossible > 0) {
       const pct = (obtained / maxPossible) * 100;
       subjectPcts[subj.key] = pct;
@@ -316,77 +476,74 @@ function computeStudentGrades(studentIdx, scope = "all") {
 
   if (pctValues.length === 0) {
     return {
-      subjectPcts,
-      subjectTests,
-      subjectsCount: 0,
-      lowestPct: null,
-      grade: "—",
-      category: "No Marks",
-      badgeCls: "badge-empty"
+      subjectPcts, subjectTests, subjectAbsents, totalAbsents,
+      subjectsCount: 0, lowestPct: null,
+      grade: totalAbsents > 0 ? "AB" : "—",
+      category: totalAbsents > 0 ? "Absent" : "No Marks",
+      badgeCls: totalAbsents > 0 ? "badge-ab" : "badge-empty"
     };
   }
 
   const lowestPct = Math.min(...pctValues);
-  let grade = "";
-  let category = "";
-  let badgeCls = "";
+  let grade = "", category = "", badgeCls = "";
+  if (failCount === 1) { grade = "D-1"; category = "Blooming Stars"; badgeCls = "badge-d"; }
+  else if (failCount === 2) { grade = "D-2"; category = "Blooming Stars"; badgeCls = "badge-d"; }
+  else if (failCount === 3) { grade = "D-3"; category = "Blooming Stars"; badgeCls = "badge-d"; }
+  else if (failCount >= 4) { grade = "D-4"; category = "Blooming Stars"; badgeCls = "badge-d"; }
+  else if (lowestPct < 45) { grade = "D-5"; category = "Blooming Stars"; badgeCls = "badge-d5"; }
+  else if (lowestPct < 60) { grade = "C"; category = "Rising Stars"; badgeCls = "badge-c"; }
+  else if (lowestPct < 80) { grade = "B"; category = "Rising Stars"; badgeCls = "badge-b"; }
+  else { grade = "A"; category = "Shining Stars"; badgeCls = "badge-a"; }
 
-  if (failCount === 1) {
-    grade = "D-1"; category = "Blooming Stars"; badgeCls = "badge-d";
-  } else if (failCount === 2) {
-    grade = "D-2"; category = "Blooming Stars"; badgeCls = "badge-d";
-  } else if (failCount === 3) {
-    grade = "D-3"; category = "Blooming Stars"; badgeCls = "badge-d";
-  } else if (failCount >= 4) {
-    grade = "D-4"; category = "Blooming Stars"; badgeCls = "badge-d";
-  } else if (lowestPct < 45) {
-    grade = "D-5"; category = "Blooming Stars"; badgeCls = "badge-d5";
-  } else if (lowestPct < 60) {
-    grade = "C"; category = "Rising Stars"; badgeCls = "badge-c";
-  } else if (lowestPct < 80) {
-    grade = "B"; category = "Rising Stars"; badgeCls = "badge-b";
-  } else {
-    grade = "A"; category = "Shining Stars"; badgeCls = "badge-a";
-  }
-
-  return {
-    subjectPcts,
-    subjectTests,
-    subjectsCount: pctValues.length,
-    lowestPct,
-    grade,
-    category,
-    badgeCls
-  };
+  return { subjectPcts, subjectTests, subjectAbsents, totalAbsents, subjectsCount: pctValues.length, lowestPct, grade, category, badgeCls };
 }
 
-function getAllConductedTests() {
+function getAllLoggedTests() {
   const list = [];
-  SUBJECTS.forEach((subj) => {
+  getSubjects().forEach((subj) => {
     for (let st = 1; st <= subj.maxST; st++) {
       const stats = computeSTStats(subj.key, st);
-      if (stats.hasActivity) {
-        list.push(stats);
-      }
+      if (stats.hasActivity) list.push(stats);
     }
   });
   list.sort((a, b) => {
     const da = a.date || "9999-99-99";
     const db = b.date || "9999-99-99";
     if (da !== db) return da.localeCompare(db);
+    if (a.subject !== b.subject) return a.subject.localeCompare(b.subject);
     return a.stNum - b.stNum;
   });
   return list;
 }
 
-function updateHeaderInfo() {
+function getAllConductedTests() {
+  return getAllLoggedTests().filter((t) => t.isConducted);
+}
+
+function updateDynamicLabels() {
+  const maxM = getMaxMarks();
+  const c = getMarkCutoffs();
   const s = state.school;
   const strength = state.students.length;
+
+  document.title = `100 Days Action Plan (${state.academicYear}) — ${s.name}`;
   document.getElementById("headerSchoolInfo").textContent =
-    `${s.name} · UDISE: ${s.udise} · Strength: ${strength}`;
+    `${s.name} · Academic Year: ${state.academicYear} · UDISE: ${s.udise} · Strength: ${strength}`;
   document.querySelectorAll('[data-school="name"]').forEach((el) => (el.textContent = s.name));
   document.querySelectorAll('[data-school="udise"]').forEach((el) => (el.textContent = s.udise));
   document.querySelectorAll('[data-school="strength"]').forEach((el) => (el.textContent = strength));
+
+  document.getElementById("entryTableSubtitle").innerHTML =
+    `Max Marks: ${maxM} · Enter whole marks (0–${maxM}) or tap <strong>AB</strong> for absent. Blank = Pending. Click <strong>Save</strong> to apply changes.`;
+  document.getElementById("entryMarksHeader").textContent = `Marks (0–${maxM}) / AB`;
+
+  document.getElementById("s1ColBlooming").innerHTML = `Blooming Stars<br>(0–${c.bloomingMax} Marks)`;
+  document.getElementById("s1ColRising").innerHTML = `Rising Stars<br>(${c.risingMin}–${c.risingMax} Marks)`;
+  document.getElementById("s1ColShining").innerHTML = `Shining Stars<br>(${c.shiningMin}–${maxM} Marks)`;
+
+  document.getElementById("s2ColBlooming").innerHTML = `Avg Blooming<br>Stars (0–${c.bloomingMax})`;
+  document.getElementById("s2ColRising").innerHTML = `Avg Rising<br>Stars (${c.risingMin}–${c.risingMax})`;
+  document.getElementById("s2ColShining").innerHTML = `Avg Shining<br>Stars (${c.shiningMin}–${maxM})`;
 }
 
 function confirmDiscardIfDirty() {
@@ -394,65 +551,91 @@ function confirmDiscardIfDirty() {
   return confirm("You have unsaved changes for this Slip Test. Discard them?");
 }
 
-function initSubjectSelect() {
+function rebuildSubjectSelect() {
+  ensureValidActiveSelection();
   const sel = document.getElementById("subjectSelect");
-  sel.innerHTML = SUBJECTS.map(
-    (s) => `<option value="${s.key}">${s.name} (Max ${s.maxST} Slip Tests)</option>`
+  sel.innerHTML = getSubjects().map(
+    (s) => `<option value="${escapeHtml(s.key)}">${escapeHtml(s.name)} (Max ${s.maxST} Slip ${s.maxST === 1 ? "Test" : "Tests"})</option>`
   ).join("");
   sel.value = activeSubject;
-  sel.addEventListener("change", () => {
-    if (!confirmDiscardIfDirty()) {
-      sel.value = activeSubject;
-      return;
-    }
-    activeSubject = sel.value;
-    const subj = SUBJECTS.find((x) => x.key === activeSubject);
-    if (activeST > subj.maxST) activeST = 1;
-    loadDraftForCurrentST();
-    renderEntryTab();
-  });
 }
 
+function rebuildGradeScopeFilter() {
+  const sel = document.getElementById("gradeScopeFilter");
+  const maxST = getMaxPlannedSTOfAnySubject();
+  let html = `<option value="all">Overall (All STs)</option>`;
+  for (let i = 1; i <= maxST; i++) {
+    html += `<option value="${i}">ST-${i}</option>`;
+  }
+  sel.innerHTML = html;
+  if (gradeScope !== "all" && Number(gradeScope) > maxST) gradeScope = "all";
+  sel.value = gradeScope;
+}
+
+// ---------- Tab 1: Marks Entry ----------
 function computeDraftStats() {
   const total = state.students.length;
-  let completed = 0, absent = 0, pending = 0, blooming = 0, raising = 0, shining = 0;
+  const c = getMarkCutoffs();
+  let completed = 0, absent = 0, pending = 0, blooming = 0, rising = 0, shining = 0;
   for (let idx = 0; idx < total; idx++) {
     const v = validateRawMark(draftMarks[idx]);
     if (!v.valid || v.type === "empty") pending++;
     else if (v.type === "ab") absent++;
     else {
       completed++;
-      if (v.value <= 9) blooming++;
-      else if (v.value <= 16) raising++;
+      if (v.value <= c.bloomingMax) blooming++;
+      else if (v.value <= c.risingMax) rising++;
       else shining++;
     }
   }
-  return { total, completed, pending, absent, blooming, raising, shining, hasActivity: completed > 0 || absent > 0 };
+  return { total, completed, pending, absent, blooming, rising, shining, isConducted: completed > 0, hasActivity: completed > 0 || absent > 0 };
 }
 
 function renderStatsGrid(stats) {
+  const th = getHighlightThresholds(stats.total);
+  const c = getMarkCutoffs();
+  const maxM = getMaxMarks();
   document.getElementById("entryStatsGrid").innerHTML = `
     <div class="stat-box"><div class="label">Total Students</div><div class="val">${stats.total}</div></div>
     <div class="stat-box"><div class="label">Completed</div><div class="val">${stats.completed}</div></div>
     <div class="stat-box"><div class="label">Pending</div><div class="val">${stats.pending}</div></div>
-    <div class="stat-box ${stats.absent >= 3 ? "red" : ""}"><div class="label">Absent (AB)</div><div class="val">${stats.absent}</div></div>
-    <div class="stat-box red"><div class="label">Blooming (0–9)</div><div class="val">${stats.blooming}</div></div>
-    <div class="stat-box amber"><div class="label">Raising (10–16)</div><div class="val">${stats.raising}</div></div>
-    <div class="stat-box green"><div class="label">Shining (17–20)</div><div class="val">${stats.shining}</div></div>
+    <div class="stat-box ${stats.absent >= th.absent ? "red" : ""}"><div class="label">Absent (AB)</div><div class="val">${stats.absent}</div></div>
+    <div class="stat-box red"><div class="label">Blooming (0–${c.bloomingMax})</div><div class="val">${stats.blooming}</div></div>
+    <div class="stat-box amber"><div class="label">Rising (${c.risingMin}–${c.risingMax})</div><div class="val">${stats.rising}</div></div>
+    <div class="stat-box green"><div class="label">Shining (${c.shiningMin}–${maxM})</div><div class="val">${stats.shining}</div></div>
   `;
+}
+
+function renderDateError() {
+  const errEl = document.getElementById("stDateError");
+  const dateDisplay = document.getElementById("stDateDisplay");
+  if (draftDateError) {
+    errEl.textContent = draftDateError;
+    errEl.classList.remove("hidden");
+    dateDisplay.classList.add("is-invalid");
+  } else {
+    errEl.textContent = "";
+    errEl.classList.add("hidden");
+    dateDisplay.classList.remove("is-invalid");
+  }
 }
 
 function renderValidationBanner() {
   const banner = document.getElementById("entryValidationBanner");
   const errorKeys = Object.keys(draftErrors);
-  if (errorKeys.length === 0) {
+  const parts = [];
+  if (draftDateError) parts.push(`Date: ${draftDateError}`);
+  if (errorKeys.length > 0) {
+    const firstIdx = Number(errorKeys[0]);
+    const firstStudent = state.students[firstIdx] || `Row ${firstIdx + 1}`;
+    parts.push(`${errorKeys.length} invalid mark ${errorKeys.length === 1 ? "entry" : "entries"} (e.g., ${firstStudent}: ${draftErrors[firstIdx]})`);
+  }
+  if (parts.length === 0) {
     banner.classList.add("hidden");
     banner.textContent = "";
     return;
   }
-  const firstIdx = Number(errorKeys[0]);
-  const firstStudent = state.students[firstIdx] || `Row ${firstIdx + 1}`;
-  banner.textContent = `✕ Please fix ${errorKeys.length} invalid ${errorKeys.length === 1 ? "entry" : "entries"} before saving (e.g., ${firstStudent}: ${draftErrors[firstIdx]}).`;
+  banner.textContent = `✕ Please fix before saving: ${parts.join(" · ")}.`;
   banner.classList.remove("hidden");
 }
 
@@ -461,6 +644,7 @@ function updateEntryButtons() {
   const btnEdit = document.getElementById("btnEditTest");
   const btnSave = document.getElementById("btnSaveTest");
   const btnCancel = document.getElementById("btnCancelTest");
+  const btnClear = document.getElementById("btnClearTest");
   const btnEditBottom = document.getElementById("btnEditTestBottom");
   const btnSaveBottom = document.getElementById("btnSaveTestBottom");
   const btnCancelBottom = document.getElementById("btnCancelTestBottom");
@@ -468,7 +652,8 @@ function updateEntryButtons() {
   const dateInput = document.getElementById("stDateInput");
   const dateDisplay = document.getElementById("stDateDisplay");
   const calBtn = document.getElementById("btnOpenCalendar");
-  const savedHasData = computeSTStats(activeSubject, activeST).hasActivity;
+  const saved = getSavedTest(activeSubject, activeST);
+  const savedHasData = computeSTStats(activeSubject, activeST).hasActivity || Boolean(saved.date);
 
   if (isEditing) {
     badge.className = "badge badge-editing";
@@ -481,13 +666,12 @@ function updateEntryButtons() {
     btnSaveBottom.classList.remove("hidden");
     btnCancelBottom.classList.remove("hidden");
     btnCancelBottom.disabled = !isDirty && !savedHasData;
+    btnClear.disabled = !savedHasData && !isDirty && Object.keys(draftMarks).length === 0 && !draftDate;
+    btnClear.title = "Clear all marks and date for this Slip Test";
     bottomStatus.textContent = isDirty ? "You have unsaved changes." : "Editing date & marks — click Save when done.";
     dateInput.disabled = false;
-    dateInput.removeAttribute("disabled");
     dateDisplay.disabled = false;
-    dateDisplay.removeAttribute("disabled");
     calBtn.disabled = false;
-    calBtn.removeAttribute("disabled");
   } else {
     badge.className = "badge badge-saved";
     badge.textContent = "Saved";
@@ -497,36 +681,39 @@ function updateEntryButtons() {
     btnEditBottom.classList.remove("hidden");
     btnSaveBottom.classList.add("hidden");
     btnCancelBottom.classList.add("hidden");
+    btnClear.disabled = true;
+    btnClear.title = "Click Edit first to clear this Slip Test";
     bottomStatus.textContent = "All changes saved. Click Edit to change date or marks.";
     dateInput.disabled = true;
-    dateInput.setAttribute("disabled", "disabled");
     dateDisplay.disabled = true;
-    dateDisplay.setAttribute("disabled", "disabled");
     calBtn.disabled = true;
-    calBtn.setAttribute("disabled", "disabled");
   }
 }
 
 function renderEntryTab() {
-  const subj = SUBJECTS.find((x) => x.key === activeSubject);
+  ensureValidActiveSelection();
+  rebuildSubjectSelect();
+  const subj = getSubjects().find((x) => x.key === activeSubject);
+  const maxM = getMaxMarks();
 
   document.getElementById("stDateInput").value = draftDate || "";
   document.getElementById("stDateDisplay").value = formatDateDMY(draftDate || "");
-  document.getElementById("stDateDisplay").classList.remove("is-invalid");
   document.getElementById("stProgressText").textContent = `ST-${activeST} of ${subj.maxST}`;
-  document.getElementById("entryTableTitle").innerHTML = `${subj.name} — S.T - ${activeST} <span id="entryModeBadge" class="badge"></span>`;
+  document.getElementById("entryTableTitle").innerHTML = `${escapeHtml(subj.name)} — ST-${activeST} <span id="entryModeBadge" class="badge"></span>`;
 
+  renderDateError();
   updateEntryButtons();
   renderValidationBanner();
 
-  // Pills
   const pillsEl = document.getElementById("stPills");
   pillsEl.innerHTML = "";
   for (let i = 1; i <= subj.maxST; i++) {
     const stStats = computeSTStats(activeSubject, i);
     const btn = document.createElement("button");
+    btn.type = "button";
     btn.className = `st-pill ${i === activeST ? "active" : ""} ${stStats.hasActivity ? "has-data" : ""}`;
-    btn.innerHTML = `<span class="dot"></span> ST-${i}${stStats.date ? ` · ${stStats.date.slice(8, 10)}-${stStats.date.slice(5, 7)}-${stStats.date.slice(0, 4)}` : ""}`;
+    const dateSuffix = stStats.date ? ` · ${escapeHtml(formatDateDMY(stStats.date))}` : "";
+    btn.innerHTML = `<span class="dot"></span> ST-${i}${dateSuffix}`;
     btn.addEventListener("click", () => {
       if (i === activeST) return;
       if (!confirmDiscardIfDirty()) return;
@@ -537,46 +724,45 @@ function renderEntryTab() {
     pillsEl.appendChild(btn);
   }
 
-  // Stats
   renderStatsGrid(isEditing ? computeDraftStats() : computeSTStats(activeSubject, activeST));
 
-  // Table rows
   const tbody = document.getElementById("entryTableBody");
   tbody.innerHTML = "";
   state.students.forEach((studentName, idx) => {
     const rawVal = draftMarks[idx] ?? "";
-    const v = validateRawMark(rawVal);
-    const overall = computeStudentGrades(idx);
+    const v = validateRawMark(rawVal, maxM);
+    const overall = computeStudentGrades(idx, "all", isEditing);
     const hasErr = Boolean(draftErrors[idx]);
 
-    const pctText = v.valid && v.type === "num" ? `${Math.round((v.value / MAX_MARKS) * 100)}%` : "—";
+    const pctText = v.valid && v.type === "num" ? formatPct((v.value / maxM) * 100) : "—";
     let catHtml = `<span class="badge badge-empty">—</span>`;
     if (hasErr) catHtml = `<span class="badge badge-blooming">Invalid</span>`;
     else if (v.valid && v.type === "ab") catHtml = `<span class="badge badge-ab">Absent</span>`;
     else if (v.valid && v.type === "num") {
       const cat = getTestCategory(v.value);
-      catHtml = `<span class="badge ${cat.cls}">${cat.label}</span>`;
+      catHtml = `<span class="badge ${cat.cls}">${escapeHtml(cat.label)}</span>`;
     }
 
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td class="col-sno">${idx + 1}</td>
-      <td class="col-name">${studentName}</td>
+      <td class="col-name">${escapeHtml(studentName)}</td>
       <td>
         <div class="mark-control">
-          <input type="text" class="mark-input ${hasErr ? "is-invalid" : ""}" inputmode="text" placeholder="0–20"
-            value="${rawVal}" data-idx="${idx}" ${isEditing ? "" : "disabled"} />
-          <button type="button" class="ab-btn ${v.valid && v.type === "ab" ? "active" : ""}" data-ab-idx="${idx}" ${isEditing ? "" : "disabled"}>AB</button>
+          <input type="text" class="mark-input ${hasErr ? "is-invalid" : ""}" inputmode="text" placeholder="0–${maxM}"
+            aria-label="Marks for ${escapeHtml(studentName)}"
+            value="${escapeHtml(rawVal)}" data-idx="${idx}" ${isEditing ? "" : "disabled"} />
+          <button type="button" class="ab-btn ${v.valid && v.type === "ab" ? "active" : ""}" data-ab-idx="${idx}"
+            aria-label="Mark ${escapeHtml(studentName)} absent" ${isEditing ? "" : "disabled"}>AB</button>
         </div>
       </td>
       <td class="cell-pct">${pctText}</td>
       <td class="cell-cat">${catHtml}</td>
-      <td class="cell-grade"><span class="badge ${overall.badgeCls}">${overall.grade}</span></td>
+      <td class="cell-grade"><span class="badge ${overall.badgeCls}">${escapeHtml(overall.grade)}</span></td>
     `;
     tbody.appendChild(tr);
   });
 
-  // Bind input events (updates draft only; saved on Save button)
   tbody.querySelectorAll(".mark-input").forEach((inp) => {
     inp.addEventListener("input", (e) => {
       const idx = Number(e.target.dataset.idx);
@@ -589,12 +775,11 @@ function renderEntryTab() {
         delete draftErrors[idx];
         e.target.classList.remove("is-invalid");
       } else if (trimmed.toUpperCase() === "A") {
-        // Allow typing the first letter of "AB"
         draftMarks[idx] = raw;
-        draftErrors[idx] = 'Finish typing "AB" or enter marks (0–20).';
-        e.target.classList.add("is-invalid");
+        delete draftErrors[idx];
+        e.target.classList.remove("is-invalid");
       } else {
-        const v = validateRawMark(trimmed);
+        const v = validateRawMark(trimmed, maxM);
         draftMarks[idx] = trimmed.toUpperCase() === "AB" ? "AB" : raw;
         if (v.valid) {
           delete draftErrors[idx];
@@ -614,7 +799,7 @@ function renderEntryTab() {
   tbody.querySelectorAll(".ab-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       const idx = Number(e.target.dataset.abIdx);
-      const current = validateRawMark(draftMarks[idx]);
+      const current = validateRawMark(draftMarks[idx], maxM);
       const tr = e.target.closest("tr");
       const inp = tr.querySelector(".mark-input");
       isDirty = true;
@@ -638,90 +823,114 @@ function renderEntryTab() {
 }
 
 function updateRowAndDraftStats(idx, tr) {
+  const maxM = getMaxMarks();
   const rawVal = draftMarks[idx] ?? "";
-  const v = validateRawMark(rawVal);
+  const v = validateRawMark(rawVal, maxM);
   const hasErr = Boolean(draftErrors[idx]);
+  const overall = computeStudentGrades(idx, "all", isEditing);
 
   tr.querySelector(".ab-btn").classList.toggle("active", v.valid && v.type === "ab");
   tr.querySelector(".cell-pct").textContent =
-    v.valid && v.type === "num" ? `${Math.round((v.value / MAX_MARKS) * 100)}%` : "—";
+    v.valid && v.type === "num" ? formatPct((v.value / maxM) * 100) : "—";
 
   let catHtml = `<span class="badge badge-empty">—</span>`;
   if (hasErr) catHtml = `<span class="badge badge-blooming">Invalid</span>`;
   else if (v.valid && v.type === "ab") catHtml = `<span class="badge badge-ab">Absent</span>`;
   else if (v.valid && v.type === "num") {
     const cat = getTestCategory(v.value);
-    catHtml = `<span class="badge ${cat.cls}">${cat.label}</span>`;
+    catHtml = `<span class="badge ${cat.cls}">${escapeHtml(cat.label)}</span>`;
   }
   tr.querySelector(".cell-cat").innerHTML = catHtml;
+  tr.querySelector(".cell-grade").innerHTML = `<span class="badge ${overall.badgeCls}">${escapeHtml(overall.grade)}</span>`;
 
   renderStatsGrid(computeDraftStats());
 }
 
+// ---------- Tab 2: Student Grades ----------
 function renderGradesTab() {
+  rebuildGradeScopeFilter();
+  const subjects = getSubjects();
+  const thead = document.getElementById("gradesTableHead");
+  thead.innerHTML = `
+    <tr>
+      <th>S.No</th>
+      <th class="left">Name of Student</th>
+      ${subjects.map((s) => `<th title="${escapeHtml(s.name)}">${escapeHtml(s.short)}</th>`).join("")}
+      <th>Lowest %</th>
+      <th>Grade</th>
+      <th>Category</th>
+    </tr>
+  `;
+
   const counts = { A: 0, B: 0, C: 0, D: 0, none: 0 };
   const tbody = document.getElementById("gradesTableBody");
   tbody.innerHTML = "";
 
-  // Count how many subjects actually have data in the selected scope
-  const subjectsWithData = SUBJECTS.filter((s) => {
+  const subjectsWithData = subjects.filter((s) => {
     if (gradeScope === "all") {
       for (let st = 1; st <= s.maxST; st++) {
-        if (computeSTStats(s.key, st).hasActivity) return true;
+        if (computeSTStats(s.key, st).isConducted) return true;
       }
       return false;
     }
     const targetST = Number(gradeScope);
-    return targetST <= s.maxST && computeSTStats(s.key, targetST).hasActivity;
+    return targetST <= s.maxST && computeSTStats(s.key, targetST).isConducted;
   });
 
-  const scopeLabel = gradeScope === "all" ? "Overall (All STs)" : `S.T - ${gradeScope}`;
+  const scopeLabel = gradeScope === "all" ? "Overall (All STs)" : `ST-${gradeScope}`;
   document.getElementById("gradesSubtitle").textContent =
-    `Scope: ${scopeLabel} · Based on lowest subject percentage across ${subjectsWithData.length} of ${SUBJECTS.length} subjects with marks.`;
+    `Year: ${state.academicYear} · Scope: ${scopeLabel} · Saved marks only · Lowest subject % across ${subjectsWithData.length} of ${subjects.length} subjects with conducted tests.`;
 
   const banner = document.getElementById("gradesScopeBanner");
   if (subjectsWithData.length === 0) {
-    banner.textContent = `No marks entered for ${scopeLabel} yet.`;
+    banner.textContent = `No saved marks for ${scopeLabel} yet.`;
     banner.className = "inline-alert inline-alert-info";
-  } else if (subjectsWithData.length < SUBJECTS.length) {
+  } else if (subjectsWithData.length < subjects.length) {
     const names = subjectsWithData.map((s) => s.short).join(", ");
-    banner.textContent = `Provisional grades for ${scopeLabel}: only ${subjectsWithData.length} of ${SUBJECTS.length} subjects entered so far (${names}). Final category requires all 7 subjects.`;
+    banner.textContent = `Provisional grades for ${scopeLabel}: only ${subjectsWithData.length} of ${subjects.length} subjects entered (${names}). Final category requires all ${subjects.length} subjects.`;
     banner.className = "inline-alert inline-alert-info";
   } else {
     banner.className = "inline-alert hidden";
   }
 
   state.students.forEach((name, idx) => {
-    const g = computeStudentGrades(idx, gradeScope);
+    const g = computeStudentGrades(idx, gradeScope, false);
     if (g.grade === "A") counts.A++;
     else if (g.grade === "B") counts.B++;
     else if (g.grade === "C") counts.C++;
     else if (g.grade.startsWith("D")) counts.D++;
     else counts.none++;
 
-    const subjCells = SUBJECTS.map((s) => {
+    const subjCells = subjects.map((s) => {
       if (gradeScope !== "all" && Number(gradeScope) > s.maxST) {
-        return `<td class="badge-empty" title="Not planned for ${s.name}">N/A</td>`;
+        return `<td class="badge-empty" title="Not planned for ${escapeHtml(s.name)}">N/A</td>`;
       }
       const pct = g.subjectPcts[s.key];
-      if (pct === null) return `<td class="badge-empty">—</td>`;
+      const ab = g.subjectAbsents[s.key];
+      if (pct === null) {
+        return ab > 0 ? `<td><span class="badge badge-ab">AB</span></td>` : `<td class="badge-empty">—</td>`;
+      }
       const cls = pct >= 80 ? "badge-a" : pct >= 60 ? "badge-b" : pct >= 45 ? "badge-c" : "badge-d";
-      const meta = gradeScope === "all" ? `<span class="sub-meta">${g.subjectTests[s.key]}/${s.maxST} ST</span>` : "";
-      return `<td><span class="badge ${cls}">${Math.round(pct)}%</span>${meta}</td>`;
+      const metaParts = [];
+      if (gradeScope === "all") metaParts.push(`${g.subjectTests[s.key]}/${s.maxST} ST`);
+      if (ab > 0) metaParts.push(`${ab} AB`);
+      const meta = metaParts.length ? `<span class="sub-meta">${escapeHtml(metaParts.join(" · "))}</span>` : "";
+      return `<td><span class="badge ${cls}">${formatPct(pct)}</span>${meta}</td>`;
     }).join("");
 
-    const subjMeta = g.subjectsCount > 0 && g.subjectsCount < SUBJECTS.length
-      ? `<span class="sub-meta">${g.subjectsCount}/7 subj</span>`
-      : "";
+    const gradeMeta = [];
+    if (g.subjectsCount > 0 && g.subjectsCount < subjects.length) gradeMeta.push(`${g.subjectsCount}/${subjects.length} subj`);
+    if (g.totalAbsents > 0) gradeMeta.push(`${g.totalAbsents} AB`);
+    const metaHtml = gradeMeta.length ? `<span class="sub-meta">${escapeHtml(gradeMeta.join(" · "))}</span>` : "";
 
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td>${idx + 1}</td>
-      <td class="left"><strong>${name}</strong></td>
+      <td class="left"><strong>${escapeHtml(name)}</strong></td>
       ${subjCells}
-      <td><strong>${g.lowestPct !== null ? `${Math.round(g.lowestPct)}%` : "—"}</strong></td>
-      <td><span class="badge ${g.badgeCls}">${g.grade}</span>${subjMeta}</td>
-      <td>${g.category}</td>
+      <td><strong>${formatPct(g.lowestPct)}</strong></td>
+      <td><span class="badge ${g.badgeCls}">${escapeHtml(g.grade)}</span>${metaHtml}</td>
+      <td>${escapeHtml(g.category)}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -731,15 +940,16 @@ function renderGradesTab() {
     <div class="stat-box"><div class="label">Rising Stars (B)</div><div class="val">${counts.B}</div></div>
     <div class="stat-box amber"><div class="label">Rising Stars (C)</div><div class="val">${counts.C}</div></div>
     <div class="stat-box red"><div class="label">Blooming Stars (D1–D5)</div><div class="val">${counts.D}</div></div>
-    <div class="stat-box"><div class="label">No Marks Yet</div><div class="val">${counts.none}</div></div>
+    <div class="stat-box"><div class="label">No Marks / AB Only</div><div class="val">${counts.none}</div></div>
   `;
 }
 
+// ---------- Tab 3 & 4: Sheet 1 & Sheet 2 ----------
 function buildCombinedTimeline() {
-  const conducted = getAllConductedTests();
+  const logged = getAllLoggedTests();
   const rows = [];
-  conducted.forEach((t) => rows.push({ kind: "test", sortDate: t.date || "9999-99-99", data: t }));
-  HOLIDAYS.forEach((h) => rows.push({ kind: "holiday", sortDate: h.date, data: h }));
+  logged.forEach((t) => rows.push({ kind: "test", sortDate: t.date || "9999-99-99", data: t }));
+  (state.holidays || []).forEach((h) => rows.push({ kind: "holiday", sortDate: h.date, data: h }));
   rows.sort((a, b) => {
     if (a.sortDate !== b.sortDate) return a.sortDate.localeCompare(b.sortDate);
     if (a.kind !== b.kind) return a.kind === "test" ? -1 : 1;
@@ -752,146 +962,324 @@ function renderSheet1Tab() {
   const tbody = document.getElementById("sheet1Body");
   const tfoot = document.getElementById("sheet1Foot");
   const timeline = buildCombinedTimeline();
-  const conducted = timeline.filter((r) => r.kind === "test").map((r) => r.data);
+  const conducted = getAllConductedTests();
+  const th = getHighlightThresholds(state.students.length);
 
   tbody.innerHTML = "";
-  if (conducted.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" style="padding:18px;color:#64748b;">No slip tests entered yet. Go to <strong>Marks Entry</strong> to enter marks.</td></tr>`;
+  if (timeline.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="10" style="padding:18px;color:#64748b;">No slip tests or holidays entered for ${escapeHtml(state.academicYear)}.</td></tr>`;
   }
   timeline.forEach((row) => {
     const tr = document.createElement("tr");
     if (row.kind === "holiday") {
       tr.className = "holiday-row";
-      tr.innerHTML = `<td></td><td>${formatDateDMY(row.data.date)}</td><td colspan="8">${row.data.label}</td>`;
+      tr.innerHTML = `<td></td><td>${escapeHtml(formatDateDMY(row.data.date))}</td><td colspan="8" class="holiday-label">${escapeHtml(row.data.label)}</td>`;
     } else {
       const d = row.data;
+      if (!d.isConducted) tr.className = "ab-only-row";
+      const dateText = d.date ? formatDateDMY(d.date) : "Date Not Set";
+      const subjLabel = d.isConducted
+        ? `<strong>${escapeHtml(d.subject)}</strong>`
+        : `<strong>${escapeHtml(d.subject)}</strong> <span class="sub-meta">(All AB — excluded from avg)</span>`;
       tr.innerHTML = `
-        <td>${d.label}</td>
-        <td>${formatDateDMY(d.date)}</td>
-        <td><strong>${d.subject}</strong></td>
+        <td>${escapeHtml(d.label)}</td>
+        <td>${escapeHtml(dateText)}</td>
+        <td>${subjLabel}</td>
         <td>${d.total}</td>
         <td>${d.completed}</td>
         <td>${d.pending}</td>
-        <td class="${d.absent >= 3 ? "hl-absent" : ""}">${d.absent}</td>
-        <td class="${d.blooming >= 5 ? "hl-blooming" : ""}">${d.blooming}</td>
-        <td>${d.raising}</td>
-        <td class="${d.shining >= 10 ? "hl-shining" : ""}">${d.shining}</td>
+        <td class="${d.absent >= th.absent ? "hl-absent" : ""}">${d.absent}</td>
+        <td class="${d.blooming >= th.blooming ? "hl-blooming" : ""}">${d.blooming}</td>
+        <td>${d.rising}</td>
+        <td class="${d.shining >= th.shining ? "hl-shining" : ""}">${d.shining}</td>
       `;
     }
     tbody.appendChild(tr);
   });
 
-  const avg = (key) => {
-    if (conducted.length === 0) return "";
-    return Math.round(conducted.reduce((s, r) => s + r[key], 0) / conducted.length);
-  };
+  const avg = (key) => (conducted.length === 0 ? "" : formatAvg(conducted.reduce((s, r) => s + r[key], 0) / conducted.length));
   tfoot.innerHTML = `
     <tr>
-      <td colspan="3" class="left">OVERALL AVERAGE (${conducted.length} Tests)</td>
+      <td colspan="3" class="left">OVERALL AVERAGE (${pluralTests(conducted.length)})</td>
       <td>${avg("total")}</td>
       <td>${avg("completed")}</td>
       <td>${avg("pending")}</td>
       <td>${avg("absent")}</td>
       <td>${avg("blooming")}</td>
-      <td>${avg("raising")}</td>
+      <td>${avg("rising")}</td>
       <td>${avg("shining")}</td>
     </tr>
   `;
+  document.getElementById("sheet1HighlightKey").textContent =
+    `Highlight Key (Strength ${state.students.length}): Shaded = High Blooming Stars (≥${th.blooming}) · Underlined = Top Shining Stars (≥${th.shining}) · Bold Absent = ≥${th.absent} students`;
 }
 
 function renderSheet2Tab() {
   const tbody = document.getElementById("sheet2Body");
   const tfoot = document.getElementById("sheet2Foot");
   const allConducted = getAllConductedTests();
+  const subjects = getSubjects();
 
   tbody.innerHTML = "";
-  SUBJECTS.forEach((subj, i) => {
+  subjects.forEach((subj, i) => {
     const tests = allConducted.filter((t) => t.subject === subj.key);
     const count = tests.length;
-    const avg = (k) => (count > 0 ? Math.round(tests.reduce((s, r) => s + r[k], 0) / count) : "");
+    const avg = (k) => (count > 0 ? formatAvg(tests.reduce((s, r) => s + r[k], 0) / count) : "");
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td>${i + 1}</td>
       <td><strong>${count}</strong></td>
       <td>${subj.maxST}</td>
-      <td class="left"><strong>${subj.name}</strong></td>
+      <td class="left"><strong>${escapeHtml(subj.name)}</strong></td>
       <td>${avg("total")}</td>
       <td>${avg("completed")}</td>
       <td>${avg("pending")}</td>
       <td>${avg("absent")}</td>
       <td>${avg("blooming")}</td>
-      <td>${avg("raising")}</td>
+      <td>${avg("rising")}</td>
       <td>${avg("shining")}</td>
     `;
     tbody.appendChild(tr);
   });
 
-  const avgAll = (k) =>
-    allConducted.length > 0
-      ? Math.round(allConducted.reduce((s, r) => s + r[k], 0) / allConducted.length)
-      : "";
-
+  const avgAll = (k) => (allConducted.length > 0 ? formatAvg(allConducted.reduce((s, r) => s + r[k], 0) / allConducted.length) : "");
   tfoot.innerHTML = `
     <tr>
       <td></td>
       <td>${allConducted.length}</td>
-      <td>54</td>
-      <td class="left">OVERALL AVERAGE (${allConducted.length} Tests)</td>
+      <td>${getTotalPlannedST()}</td>
+      <td class="left">OVERALL AVERAGE (${pluralTests(allConducted.length)})</td>
       <td>${avgAll("total")}</td>
       <td>${avgAll("completed")}</td>
       <td>${avgAll("pending")}</td>
       <td>${avgAll("absent")}</td>
       <td>${avgAll("blooming")}</td>
-      <td>${avgAll("raising")}</td>
+      <td>${avgAll("rising")}</td>
       <td>${avgAll("shining")}</td>
     </tr>
   `;
-
   document.getElementById("schoolNotesInput").value = state.notes || "";
 }
 
+// ---------- Tab 5: Settings, Years, Subjects, Holidays & Roster ----------
+function shiftStudentMarksOnRemove(removedIdx) {
+  getSubjects().forEach((s) => {
+    for (let st = 1; st <= s.maxST; st++) {
+      const oldMarks = state.tests[s.key]?.[st]?.marks || {};
+      const nextMarks = {};
+      for (let i = 0; i < state.students.length; i++) {
+        if (i < removedIdx && oldMarks[i] !== undefined) nextMarks[i] = oldMarks[i];
+        if (i > removedIdx && oldMarks[i] !== undefined) nextMarks[i - 1] = oldMarks[i];
+      }
+      state.tests[s.key][st].marks = nextMarks;
+    }
+  });
+
+  const nextDraft = {};
+  const nextErrs = {};
+  for (let i = 0; i < state.students.length; i++) {
+    if (i < removedIdx) {
+      if (draftMarks[i] !== undefined) nextDraft[i] = draftMarks[i];
+      if (draftErrors[i] !== undefined) nextErrs[i] = draftErrors[i];
+    } else if (i > removedIdx) {
+      if (draftMarks[i] !== undefined) nextDraft[i - 1] = draftMarks[i];
+      if (draftErrors[i] !== undefined) nextErrs[i - 1] = draftErrors[i];
+    }
+  }
+  draftMarks = nextDraft;
+  draftErrors = nextErrs;
+}
+
+function getHighestUsedST(subjectKey) {
+  const subjTests = state.tests[subjectKey] || {};
+  let highest = 0;
+  Object.keys(subjTests).forEach((k) => {
+    const num = Number(k);
+    const t = subjTests[k];
+    if (num > highest && t && (Object.keys(t.marks || {}).length > 0 || t.date)) {
+      highest = num;
+    }
+  });
+  return highest;
+}
+
+function renderSubjectsConfig() {
+  const subjects = getSubjects();
+  document.getElementById("subjectCount").textContent = subjects.length;
+  document.getElementById("totalPlannedST").textContent = getTotalPlannedST();
+
+  const tbody = document.getElementById("subjectsConfigBody");
+  tbody.innerHTML = "";
+  subjects.forEach((s, idx) => {
+    let conducted = 0;
+    for (let st = 1; st <= s.maxST; st++) {
+      if (computeSTStats(s.key, st).isConducted) conducted++;
+    }
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="left"><strong>${escapeHtml(s.name)}</strong></td>
+      <td>${escapeHtml(s.short)}</td>
+      <td>
+        <span class="stepper">
+          <button type="button" data-dec="${idx}" aria-label="Decrease max Slip Tests for ${escapeHtml(s.name)}" ${s.maxST <= 1 ? "disabled" : ""}>−</button>
+          <span class="step-val">${s.maxST}</span>
+          <button type="button" data-inc="${idx}" aria-label="Increase max Slip Tests for ${escapeHtml(s.name)}" ${s.maxST >= 25 ? "disabled" : ""}>+</button>
+        </span>
+      </td>
+      <td>${conducted}</td>
+      <td>
+        <button type="button" class="btn btn-sm btn-danger-ghost" data-rm-subj="${idx}" ${subjects.length <= 1 ? "disabled" : ""}>Remove</button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  tbody.querySelectorAll("button[data-inc]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const s = state.subjects[Number(btn.dataset.inc)];
+      if (s.maxST >= 25) return;
+      s.maxST++;
+      if (!state.tests[s.key]) state.tests[s.key] = {};
+      if (!state.tests[s.key][s.maxST]) state.tests[s.key][s.maxST] = { date: "", marks: {} };
+      saveState();
+      renderSubjectsConfig();
+      rebuildSubjectSelect();
+      rebuildGradeScopeFilter();
+      showToast(`${s.name} max Slip Tests increased to ${s.maxST}.`, "success");
+    });
+  });
+
+  tbody.querySelectorAll("button[data-dec]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const s = state.subjects[Number(btn.dataset.dec)];
+      if (s.maxST <= 1) return;
+      const highestUsed = getHighestUsedST(s.key);
+      if (s.maxST <= highestUsed) {
+        if (!confirm(`ST-${s.maxST} in ${s.name} already has saved date or marks. Reducing to ${s.maxST - 1} will hide/remove ST-${s.maxST}. Continue?`)) {
+          return;
+        }
+        delete state.tests[s.key][s.maxST];
+      }
+      s.maxST--;
+      ensureValidActiveSelection();
+      saveState();
+      loadDraftForCurrentST();
+      renderSubjectsConfig();
+      rebuildSubjectSelect();
+      rebuildGradeScopeFilter();
+      showToast(`${s.name} max Slip Tests reduced to ${s.maxST}.`, "success");
+    });
+  });
+
+  tbody.querySelectorAll("button[data-rm-subj]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.rmSubj);
+      const s = state.subjects[idx];
+      if (state.subjects.length <= 1) return showToast("Keep at least 1 subject.", "error");
+      if (!confirm(`Remove subject "${s.name}" and all its Slip Test marks for ${state.academicYear}?`)) return;
+      state.subjects.splice(idx, 1);
+      delete state.tests[s.key];
+      ensureValidActiveSelection();
+      saveState();
+      loadDraftForCurrentST();
+      renderSubjectsConfig();
+      rebuildSubjectSelect();
+      rebuildGradeScopeFilter();
+      showToast(`Removed subject "${s.name}".`, "success");
+    });
+  });
+}
+
+function renderHolidaysConfig() {
+  const list = state.holidays || [];
+  document.getElementById("holidayCount").textContent = list.length;
+  const container = document.getElementById("holidayList");
+  container.innerHTML = "";
+  if (list.length === 0) {
+    container.innerHTML = `<p class="muted">No holidays added for ${escapeHtml(state.academicYear)} yet.</p>`;
+    return;
+  }
+  list.forEach((h, idx) => {
+    const div = document.createElement("div");
+    div.className = "holiday-chip";
+    div.innerHTML = `<span><strong>${escapeHtml(formatDateDMY(h.date))}</strong> · ${escapeHtml(h.label)}</span><button type="button" aria-label="Remove holiday ${escapeHtml(h.label)}" data-rm-hol="${idx}">&times;</button>`;
+    container.appendChild(div);
+  });
+  container.querySelectorAll("button[data-rm-hol]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.holidays.splice(Number(btn.dataset.rmHol), 1);
+      saveState();
+      renderHolidaysConfig();
+      showToast("Holiday removed.", "success");
+    });
+  });
+}
+
 function renderSettingsTab() {
+  const yearSel = document.getElementById("yearSwitcher");
+  const years = Object.keys(store.years).sort();
+  yearSel.innerHTML = years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");
+  yearSel.value = store.activeYear;
+
   document.getElementById("settingSchoolName").value = state.school.name;
   document.getElementById("settingUdise").value = state.school.udise;
+  document.getElementById("settingMaxMarks").value = getMaxMarks();
   document.getElementById("settingStrength").value = state.students.length;
   document.getElementById("rosterCount").textContent = state.students.length;
+
+  renderSubjectsConfig();
+  renderHolidaysConfig();
 
   const grid = document.getElementById("rosterGrid");
   grid.innerHTML = "";
   state.students.forEach((name, idx) => {
     const div = document.createElement("div");
     div.className = "roster-item";
-    div.innerHTML = `<span><strong>${idx + 1}.</strong> ${name}</span><button title="Remove" data-rm="${idx}">&times;</button>`;
+    div.innerHTML = `
+      <span class="roster-name"><strong>${idx + 1}.</strong> ${escapeHtml(name)}</span>
+      <span class="roster-actions">
+        <button type="button" class="edit-btn" title="Rename student" aria-label="Rename ${escapeHtml(name)}" data-ed="${idx}">&#9998;</button>
+        <button type="button" class="rm-btn" title="Remove student" aria-label="Remove ${escapeHtml(name)}" data-rm="${idx}">&times;</button>
+      </span>`;
     grid.appendChild(div);
+  });
+
+  grid.querySelectorAll("button[data-ed]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.ed);
+      const next = prompt(`Rename student #${idx + 1}:`, state.students[idx]);
+      if (next === null) return;
+      const trimmed = next.trim();
+      if (!trimmed) return showToast("Student name cannot be empty.", "error");
+      if (state.students.some((n, i) => i !== idx && n.toLowerCase() === trimmed.toLowerCase())) {
+        return showToast(`"${trimmed}" is already in the student list.`, "error");
+      }
+      state.students[idx] = trimmed;
+      saveState();
+      renderSettingsTab();
+      showToast(`Renamed to "${trimmed}".`, "success");
+    });
   });
 
   grid.querySelectorAll("button[data-rm]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const idx = Number(btn.dataset.rm);
-      if (state.students.length <= 1) return showToast("Keep at least 1 student.");
-      if (!confirm(`Remove "${state.students[idx]}"?`)) return;
-      // Shift marks indexes down
-      SUBJECTS.forEach((s) => {
-        for (let st = 1; st <= s.maxST; st++) {
-          const oldMarks = state.tests[s.key][st].marks;
-          const nextMarks = {};
-          for (let i = 0; i < state.students.length; i++) {
-            if (i < idx && oldMarks[i] !== undefined) nextMarks[i] = oldMarks[i];
-            if (i > idx && oldMarks[i] !== undefined) nextMarks[i - 1] = oldMarks[i];
-          }
-          state.tests[s.key][st].marks = nextMarks;
-        }
-      });
+      if (state.students.length <= 1) return showToast("Keep at least 1 student.", "error");
+      const msg = isDirty
+        ? `Remove "${state.students[idx]}"? Both saved marks and your open unsaved draft will be updated safely.`
+        : `Remove "${state.students[idx]}" and delete their marks across all Slip Tests?`;
+      if (!confirm(msg)) return;
+      shiftStudentMarksOnRemove(idx);
       state.students.splice(idx, 1);
       saveState();
-      updateHeaderInfo();
+      updateDynamicLabels();
       renderSettingsTab();
-      showToast("Student removed.");
+      showToast("Student removed safely.", "success");
     });
   });
 }
 
-// Export JSON (full or single subject)
+// ---------- Export / Import ----------
 function downloadJson(obj, filename) {
   const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
@@ -901,363 +1289,400 @@ function downloadJson(obj, filename) {
   URL.revokeObjectURL(a.href);
 }
 
-// Export REAL formatted 2-sheet Excel (.xlsx) with live formulas and NO student names
+function safeSlug(str) {
+  return String(str || "export").replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
+function sanitizeImportedMarks(rawMarks, srcStudents, dstStudents, maxM) {
+  const cleaned = {};
+  let skippedInvalid = 0, unmatchedStudents = 0;
+  if (!rawMarks || typeof rawMarks !== "object") return { cleaned, skippedInvalid, unmatchedStudents };
+
+  if (Array.isArray(srcStudents) && srcStudents.length > 0) {
+    const dstMap = new Map();
+    dstStudents.forEach((n, i) => dstMap.set(n.trim().toLowerCase(), i));
+    Object.keys(rawMarks).forEach((k) => {
+      const sIdx = Number(k);
+      if (!Number.isInteger(sIdx) || sIdx < 0 || sIdx >= srcStudents.length) return;
+      const dIdx = dstMap.get(String(srcStudents[sIdx] ?? "").trim().toLowerCase());
+      if (dIdx === undefined) { unmatchedStudents++; return; }
+      const v = validateRawMark(rawMarks[k], maxM);
+      if (!v.valid) skippedInvalid++;
+      else if (v.type === "ab" || v.type === "num") cleaned[dIdx] = v.normalized;
+    });
+  } else {
+    Object.keys(rawMarks).forEach((k) => {
+      const dIdx = Number(k);
+      if (!Number.isInteger(dIdx) || dIdx < 0 || dIdx >= dstStudents.length) return;
+      const v = validateRawMark(rawMarks[k], maxM);
+      if (!v.valid) skippedInvalid++;
+      else if (v.type === "ab" || v.type === "num") cleaned[dIdx] = v.normalized;
+    });
+  }
+  return { cleaned, skippedInvalid, unmatchedStudents };
+}
+
+// ---------- Excel Export ----------
 async function downloadExcel() {
   if (typeof ExcelJS === "undefined") {
-    alert("Excel library is still loading. Please check your internet connection and try again.");
+    showToast("Excel export library failed to load. Check internet connection and refresh.", "error");
     return;
   }
 
-  const wb = new ExcelJS.Workbook();
-  wb.creator = "SSC 2027 100 Days Action Plan";
-  wb.created = new Date();
+  try {
+    const wb = new ExcelJS.Workbook();
+    wb.creator = `100 Days Action Plan (${state.academicYear})`;
+    wb.created = new Date();
 
-  const thinBorder = {
-    top: { style: "thin", color: { argb: "FFCBD5E1" } },
-    left: { style: "thin", color: { argb: "FFCBD5E1" } },
-    bottom: { style: "thin", color: { argb: "FFCBD5E1" } },
-    right: { style: "thin", color: { argb: "FFCBD5E1" } }
-  };
+    const thinBorder = {
+      top: { style: "thin", color: { argb: "FFCBD5E1" } },
+      left: { style: "thin", color: { argb: "FFCBD5E1" } },
+      bottom: { style: "thin", color: { argb: "FFCBD5E1" } },
+      right: { style: "thin", color: { argb: "FFCBD5E1" } }
+    };
 
-  // ==================== SHEET 1 ====================
-  const ws1 = wb.addWorksheet("1. Daily Slip Test Log", {
-    views: [{ state: "frozen", ySplit: 5 }]
-  });
+    const maxM = getMaxMarks();
+    const c = getMarkCutoffs();
+    const strength = state.students.length;
+    const th = getHighlightThresholds(strength);
+    const titleBanner = `SSC ${state.academicYear} - SUBJECT-WISE PERFORMANCE & AVERAGE ANALYSIS`;
 
-  ws1.columns = [
-    { width: 13 }, // A: ST
-    { width: 15 }, // B: Date
-    { width: 22 }, // C: Subject
-    { width: 13 }, // D: Total
-    { width: 13 }, // E: Completed
-    { width: 13 }, // F: Pending
-    { width: 11 }, // G: Absent
-    { width: 16 }, // H: Blooming
-    { width: 16 }, // I: Raising
-    { width: 16 }  // J: Shining
-  ];
-
-  // Title Row 1
-  ws1.mergeCells("A1:J1");
-  ws1.getCell("A1").value = "SSC 2027 - SUBJECT-WISE PERFORMANCE & AVERAGE ANALYSIS";
-  ws1.getCell("A1").font = { name: "Calibri", size: 14, bold: true, color: { argb: "FF111827" } };
-  ws1.getCell("A1").alignment = { horizontal: "center", vertical: "middle" };
-  ws1.getRow(1).height = 26;
-
-  // School Row 2
-  ws1.mergeCells("A2:B2");
-  ws1.getCell("A2").value = "NAME OF THE SCHOOL:";
-  ws1.getCell("A2").font = { bold: true, size: 10 };
-  ws1.mergeCells("C2:E2");
-  ws1.getCell("C2").value = state.school.name;
-  ws1.getCell("C2").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
-  ws1.getCell("C2").font = { bold: true, size: 10 };
-  ws1.getCell("F2").value = "UDISE NO:";
-  ws1.getCell("F2").font = { bold: true, size: 10 };
-  ws1.mergeCells("G2:H2");
-  ws1.getCell("G2").value = state.school.udise;
-  ws1.getCell("G2").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
-  ws1.getCell("G2").font = { bold: true, size: 10 };
-  ws1.getCell("I2").value = "STRENGTH:";
-  ws1.getCell("I2").font = { bold: true, size: 10 };
-  ws1.getCell("J2").value = state.students.length;
-  ws1.getCell("J2").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
-  ws1.getCell("J2").font = { bold: true, size: 10 };
-  ws1.getCell("J2").numFmt = "#,##0";
-  for (let c = 1; c <= 10; c++) ws1.getCell(2, c).border = thinBorder;
-  ws1.getRow(2).height = 20;
-
-  // Section Header Row 4
-  ws1.mergeCells("A4:J4");
-  ws1.getCell("A4").value = "1. DAILY SLIP TEST (ST) LOG";
-  ws1.getCell("A4").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F2937" } };
-  ws1.getCell("A4").font = { bold: true, size: 11, color: { argb: "FFFFFFFF" } };
-  ws1.getCell("A4").alignment = { horizontal: "left", vertical: "middle", indent: 1 };
-  ws1.getRow(4).height = 22;
-
-  // Column Headers Row 5
-  const s1Headers = [
-    "Slip Test\n(ST)", "Date of Test", "Subject", "Total\nStudents",
-    "Completed\nStudents", "Pending\nStudents", "Absent",
-    "Blooming\nStars\n(0-9 Marks)", "Raising Stars\n(10-16 Marks)", "Shining\nStars\n(17-20 Marks)"
-  ];
-  const r5 = ws1.getRow(5);
-  r5.values = s1Headers;
-  r5.height = 42;
-  for (let c = 1; c <= 10; c++) {
-    const cell = r5.getCell(c);
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
-    cell.font = { bold: true, size: 10, color: { argb: "FF111827" } };
-    cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-    cell.border = thinBorder;
-  }
-
-  // Timeline rows (conducted tests + holidays, sorted chronologically)
-  const timeline = buildCombinedTimeline();
-  const startRow = 6;
-  timeline.forEach((item, idx) => {
-    const rowIdx = startRow + idx;
-    const row = ws1.getRow(rowIdx);
-    if (item.kind === "holiday") {
-      row.getCell(2).value = formatDateDMY(item.data.date);
-      ws1.mergeCells(`C${rowIdx}:J${rowIdx}`);
-      row.getCell(3).value = item.data.label;
-      for (let c = 1; c <= 10; c++) {
-        const cell = row.getCell(c);
-        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF3F4F6" } };
-        cell.font = { italic: true, size: 9.5, color: { argb: "FF6B7280" } };
-        cell.alignment = { horizontal: "center", vertical: "middle" };
-        cell.border = thinBorder;
+    // SHEET 1
+    const ws1 = wb.addWorksheet("1. Daily Slip Test Log", {
+      views: [{ state: "frozen", ySplit: 5 }],
+      pageSetup: {
+        orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+        printTitlesRow: "1:5",
+        margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 }
       }
-      row.height = 18;
-    } else {
-      const d = item.data;
-      row.getCell(1).value = d.label;
-      row.getCell(2).value = formatDateDMY(d.date);
-      row.getCell(3).value = d.subject;
-      row.getCell(4).value = {
-        formula: `IF(OR(C${rowIdx}="",LEFT(C${rowIdx},1)="—"),"",$J$2)`,
-        result: d.total
-      };
-      row.getCell(5).value = d.completed;
-      row.getCell(6).value = d.pending;
-      row.getCell(7).value = {
-        formula: `IF(AND(ISNUMBER(D${rowIdx}),ISNUMBER(E${rowIdx})),D${rowIdx}-E${rowIdx}-IF(ISNUMBER(F${rowIdx}),F${rowIdx},0),"")`,
-        result: d.absent
-      };
-      row.getCell(8).value = d.blooming;
-      row.getCell(9).value = d.raising;
-      row.getCell(10).value = d.shining;
+    });
+    ws1.columns = [
+      { width: 12 }, { width: 14 }, { width: 24 }, { width: 12 }, { width: 13 },
+      { width: 12 }, { width: 11 }, { width: 16 }, { width: 16 }, { width: 16 }
+    ];
 
-      const bg = idx % 2 === 0 ? "FFFFFFFF" : "FFFAFAFA";
-      for (let c = 1; c <= 10; c++) {
-        const cell = row.getCell(c);
-        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } };
-        cell.font = { size: 10, color: { argb: "FF111827" } };
-        cell.alignment = { horizontal: "center", vertical: "middle" };
-        cell.border = thinBorder;
-        if (c >= 4) cell.numFmt = "0";
-      }
-      // Highlight key styling (monochrome print friendly)
-      if (d.absent >= 3) row.getCell(7).font = { bold: true, size: 10 };
-      if (d.blooming >= 5) {
-        row.getCell(8).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
-        row.getCell(8).font = { bold: true, size: 10 };
-      }
-      if (d.shining >= 10) row.getCell(10).font = { underline: true, bold: true, size: 10 };
-      row.height = 19;
-    }
-  });
+    ws1.mergeCells("A1:J1");
+    ws1.getCell("A1").value = titleBanner;
+    ws1.getCell("A1").font = { name: "Calibri", size: 14, bold: true, color: { argb: "FF111827" } };
+    ws1.getCell("A1").alignment = { horizontal: "center", vertical: "middle" };
+    ws1.getRow(1).height = 26;
 
-  // Add 10 blank extra entry rows for manual future edits in Excel
-  const extraCount = 10;
-  for (let e = 0; e < extraCount; e++) {
-    const rowIdx = startRow + timeline.length + e;
-    const row = ws1.getRow(rowIdx);
-    row.getCell(4).value = { formula: `IF(OR(C${rowIdx}="",LEFT(C${rowIdx},1)="—"),"",$J$2)` };
-    row.getCell(7).value = { formula: `IF(AND(ISNUMBER(D${rowIdx}),ISNUMBER(E${rowIdx})),D${rowIdx}-E${rowIdx}-IF(ISNUMBER(F${rowIdx}),F${rowIdx},0),"")` };
-    for (let c = 1; c <= 10; c++) {
-      const cell = row.getCell(c);
+    ws1.mergeCells("A2:B2");
+    ws1.getCell("A2").value = "NAME OF THE SCHOOL:";
+    ws1.getCell("A2").font = { bold: true, size: 10 };
+    ws1.mergeCells("C2:E2");
+    ws1.getCell("C2").value = state.school.name;
+    ws1.getCell("C2").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
+    ws1.getCell("C2").font = { bold: true, size: 10 };
+    ws1.getCell("F2").value = "UDISE NO:";
+    ws1.getCell("F2").font = { bold: true, size: 10 };
+    ws1.mergeCells("G2:H2");
+    ws1.getCell("G2").value = state.school.udise;
+    ws1.getCell("G2").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
+    ws1.getCell("G2").font = { bold: true, size: 10 };
+    ws1.getCell("I2").value = "STRENGTH:";
+    ws1.getCell("I2").font = { bold: true, size: 10 };
+    ws1.getCell("J2").value = strength;
+    ws1.getCell("J2").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
+    ws1.getCell("J2").font = { bold: true, size: 10 };
+    ws1.getCell("J2").numFmt = "#,##0";
+    for (let col = 1; col <= 10; col++) ws1.getCell(2, col).border = thinBorder;
+    ws1.getRow(2).height = 20;
+
+    ws1.mergeCells("A4:J4");
+    ws1.getCell("A4").value = "1. DAILY SLIP TEST (ST) LOG";
+    ws1.getCell("A4").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F2937" } };
+    ws1.getCell("A4").font = { bold: true, size: 11, color: { argb: "FFFFFFFF" } };
+    ws1.getCell("A4").alignment = { horizontal: "left", vertical: "middle", indent: 1 };
+    ws1.getRow(4).height = 22;
+
+    const r5 = ws1.getRow(5);
+    r5.values = [
+      "Slip Test\n(ST)", "Date of Test", "Subject", "Total\nStudents",
+      "Completed\nStudents", "Pending\nStudents", "Absent",
+      `Blooming\nStars\n(0-${c.bloomingMax} Marks)`,
+      `Rising Stars\n(${c.risingMin}-${c.risingMax} Marks)`,
+      `Shining\nStars\n(${c.shiningMin}-${maxM} Marks)`
+    ];
+    r5.height = 42;
+    for (let col = 1; col <= 10; col++) {
+      const cell = r5.getCell(col);
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
+      cell.font = { bold: true, size: 10, color: { argb: "FF111827" } };
+      cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
       cell.border = thinBorder;
-      cell.alignment = { horizontal: "center", vertical: "middle" };
-      if (c >= 4) cell.numFmt = "0";
     }
-    row.height = 18;
-  }
 
-  const lastDataRow = startRow + timeline.length + extraCount - 1;
-  const avgRowIdx = lastDataRow + 1;
-  const conductedTests = timeline.filter((r) => r.kind === "test").map((r) => r.data);
-  const avgVal = (k) =>
-    conductedTests.length
-      ? Math.round(conductedTests.reduce((s, r) => s + r[k], 0) / conductedTests.length)
-      : "";
+    const timeline = buildCombinedTimeline();
+    const startRow = 6;
+    timeline.forEach((item, idx) => {
+      const rowIdx = startRow + idx;
+      const row = ws1.getRow(rowIdx);
+      if (item.kind === "holiday") {
+        row.getCell(2).value = isoToExcelDate(item.data.date);
+        row.getCell(2).numFmt = "dd-mm-yyyy";
+        ws1.mergeCells(`C${rowIdx}:J${rowIdx}`);
+        row.getCell(3).value = item.data.label;
+        for (let col = 1; col <= 10; col++) {
+          const cell = row.getCell(col);
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF3F4F6" } };
+          cell.font = { italic: true, size: 9.5, color: { argb: "FF6B7280" } };
+          cell.alignment = { horizontal: col === 3 ? "left" : "center", vertical: "middle", indent: col === 3 ? 1 : 0 };
+          cell.border = thinBorder;
+        }
+        row.height = 18;
+      } else {
+        const d = item.data;
+        row.getCell(1).value = d.label;
+        if (d.date) { row.getCell(2).value = isoToExcelDate(d.date); row.getCell(2).numFmt = "dd-mm-yyyy"; }
+        row.getCell(3).value = d.subject;
+        row.getCell(4).value = { formula: `IF(OR(C${rowIdx}="",LEFT(C${rowIdx},1)="—"),"",$J$2)`, result: d.total };
+        row.getCell(5).value = d.completed;
+        row.getCell(6).value = d.pending;
+        row.getCell(7).value = { formula: `IF(AND(ISNUMBER(D${rowIdx}),ISNUMBER(E${rowIdx})),D${rowIdx}-E${rowIdx}-IF(ISNUMBER(F${rowIdx}),F${rowIdx},0),"")`, result: d.absent };
+        row.getCell(8).value = d.blooming;
+        row.getCell(9).value = d.rising;
+        row.getCell(10).value = d.shining;
 
-  ws1.mergeCells(`A${avgRowIdx}:C${avgRowIdx}`);
-  ws1.getCell(`A${avgRowIdx}`).value = {
-    formula: `"OVERALL AVERAGE (" & COUNT(E${startRow}:E${lastDataRow}) & " Tests)"`,
-    result: `OVERALL AVERAGE (${conductedTests.length} Tests)`
-  };
-  const colsMap = [
-    [4, "D", "total"], [5, "E", "completed"], [6, "F", "pending"],
-    [7, "G", "absent"], [8, "H", "blooming"], [9, "I", "raising"], [10, "J", "shining"]
-  ];
-  colsMap.forEach(([c, colL, key]) => {
-    ws1.getCell(avgRowIdx, c).value = {
-      formula: `IF(COUNT(${colL}${startRow}:${colL}${lastDataRow})>0,ROUND(AVERAGE(${colL}${startRow}:${colL}${lastDataRow}),0),"")`,
-      result: avgVal(key)
-    };
-    ws1.getCell(avgRowIdx, c).numFmt = "0";
-  });
-  for (let c = 1; c <= 10; c++) {
-    const cell = ws1.getCell(avgRowIdx, c);
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD1D5DB" } };
-    cell.font = { bold: true, size: 10 };
-    cell.alignment = { horizontal: c === 1 ? "left" : "center", vertical: "middle" };
-    cell.border = thinBorder;
-  }
-  ws1.getRow(avgRowIdx).height = 22;
-
-  const keyRowIdx = avgRowIdx + 1;
-  ws1.mergeCells(`A${keyRowIdx}:J${keyRowIdx}`);
-  ws1.getCell(`A${keyRowIdx}`).value =
-    `Highlight Key (Monochrome Print Friendly, Strength ${state.students.length}):  Shaded Box = High Blooming Stars (≥5, needs focus)  |  Underlined = Top Shining Stars (≥10)  |  Bold Absent = Absent ≥3 students`;
-  ws1.getCell(`A${keyRowIdx}`).font = { italic: true, size: 9, color: { argb: "FF374151" } };
-  ws1.getCell(`A${keyRowIdx}`).alignment = { horizontal: "center", vertical: "middle" };
-
-  // ==================== SHEET 2 ====================
-  const ws2 = wb.addWorksheet("2. Subject-Wise Analysis", {
-    views: [{ state: "frozen", ySplit: 5 }]
-  });
-  ws2.columns = [
-    { width: 8 },  // A: S.No
-    { width: 12 }, // B: Tests Conducted
-    { width: 22 }, // C: Subject
-    { width: 13 }, // D: Avg Total
-    { width: 13 }, // E: Avg Completed
-    { width: 13 }, // F: Avg Pending
-    { width: 11 }, // G: Avg Absent
-    { width: 16 }, // H: Avg Blooming
-    { width: 16 }, // I: Avg Raising
-    { width: 16 }  // J: Avg Shining
-  ];
-
-  ws2.mergeCells("A1:J1");
-  ws2.getCell("A1").value = "SSC 2027 - SUBJECT-WISE PERFORMANCE & AVERAGE ANALYSIS";
-  ws2.getCell("A1").font = { name: "Calibri", size: 14, bold: true, color: { argb: "FF111827" } };
-  ws2.getCell("A1").alignment = { horizontal: "center", vertical: "middle" };
-  ws2.getRow(1).height = 26;
-
-  ws2.mergeCells("A2:B2");
-  ws2.getCell("A2").value = "NAME OF THE SCHOOL:";
-  ws2.getCell("A2").font = { bold: true, size: 10 };
-  ws2.mergeCells("C2:E2");
-  ws2.getCell("C2").value = { formula: `IF('1. Daily Slip Test Log'!C2="","",'1. Daily Slip Test Log'!C2)`, result: state.school.name };
-  ws2.getCell("C2").font = { bold: true, size: 10 };
-  ws2.getCell("F2").value = "UDISE NO:";
-  ws2.getCell("F2").font = { bold: true, size: 10 };
-  ws2.mergeCells("G2:H2");
-  ws2.getCell("G2").value = { formula: `IF('1. Daily Slip Test Log'!G2="","",'1. Daily Slip Test Log'!G2)`, result: state.school.udise };
-  ws2.getCell("G2").font = { bold: true, size: 10 };
-  ws2.getCell("I2").value = "STRENGTH:";
-  ws2.getCell("I2").font = { bold: true, size: 10 };
-  ws2.getCell("J2").value = { formula: `IF('1. Daily Slip Test Log'!J2="","",'1. Daily Slip Test Log'!J2 & " Students")`, result: `${state.students.length} Students` };
-  ws2.getCell("J2").font = { bold: true, size: 10 };
-  for (let c = 1; c <= 10; c++) ws2.getCell(2, c).border = thinBorder;
-  ws2.getRow(2).height = 20;
-
-  ws2.mergeCells("A4:J4");
-  ws2.getCell("A4").value = "2. SUBJECT-WISE DETAILED RESULTS & AVERAGES (AUTO-CALCULATED FROM SHEET 1)";
-  ws2.getCell("A4").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F2937" } };
-  ws2.getCell("A4").font = { bold: true, size: 11, color: { argb: "FFFFFFFF" } };
-  ws2.getCell("A4").alignment = { horizontal: "left", vertical: "middle", indent: 1 };
-  ws2.getRow(4).height = 22;
-
-  const s2Headers = [
-    "S.No", "Tests\nConducted", "Subject", "Avg Total\nStudents",
-    "Avg\nCompleted", "Avg\nPending", "Avg\nAbsent",
-    "Avg Blooming\nStars (0-9)", "Avg Raising\nStars (10-16)", "Avg Shining\nStars (17-20)"
-  ];
-  const s2r5 = ws2.getRow(5);
-  s2r5.values = s2Headers;
-  s2r5.height = 38;
-  for (let c = 1; c <= 10; c++) {
-    const cell = s2r5.getCell(c);
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
-    cell.font = { bold: true, size: 10 };
-    cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-    cell.border = thinBorder;
-  }
-
-  const s1Ref = `'1. Daily Slip Test Log'`;
-  SUBJECTS.forEach((subj, i) => {
-    const rIdx = 6 + i;
-    const row = ws2.getRow(rIdx);
-    const matches = conductedTests.filter((t) => t.subject === subj.key);
-    const mAvg = (k) => (matches.length ? Math.round(matches.reduce((s, r) => s + r[k], 0) / matches.length) : "");
-
-    row.getCell(1).value = i + 1;
-    row.getCell(2).value = {
-      formula: `COUNTIFS(${s1Ref}!$C$${startRow}:$C$${lastDataRow},C${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0")`,
-      result: matches.length
-    };
-    row.getCell(3).value = subj.name;
-    colsMap.forEach(([c, colL, key]) => {
-      row.getCell(c).value = {
-        formula: `IF(COUNTIFS(${s1Ref}!$C$${startRow}:$C$${lastDataRow},C${rIdx},${s1Ref}!${colL}$${startRow}:${colL}$${lastDataRow},">0")>0,ROUND(AVERAGEIFS(${s1Ref}!${colL}$${startRow}:${colL}$${lastDataRow},${s1Ref}!$C$${startRow}:$C$${lastDataRow},C${rIdx}),0),"")`,
-        result: mAvg(key)
-      };
-      row.getCell(c).numFmt = "0";
+        const bg = !d.isConducted ? "FFFFF7ED" : (idx % 2 === 0 ? "FFFFFFFF" : "FFFAFAFA");
+        for (let col = 1; col <= 10; col++) {
+          const cell = row.getCell(col);
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } };
+          cell.font = { size: 10, color: { argb: "FF111827" } };
+          cell.alignment = { horizontal: "center", vertical: "middle" };
+          cell.border = thinBorder;
+          if (col >= 4) cell.numFmt = "0";
+        }
+        if (d.absent >= th.absent) row.getCell(7).font = { bold: true, size: 10 };
+        if (d.blooming >= th.blooming) {
+          row.getCell(8).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
+          row.getCell(8).font = { bold: true, size: 10 };
+        }
+        if (d.shining >= th.shining) row.getCell(10).font = { underline: true, bold: true, size: 10 };
+        row.height = 19;
+      }
     });
 
-    const bg = i % 2 === 0 ? "FFFFFFFF" : "FFFAFAFA";
-    for (let c = 1; c <= 10; c++) {
-      const cell = row.getCell(c);
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } };
-      cell.font = { size: 10, bold: c === 3 };
-      cell.alignment = { horizontal: c === 3 ? "left" : "center", vertical: "middle" };
+    const extraCount = 5;
+    for (let e = 0; e < extraCount; e++) {
+      const rowIdx = startRow + timeline.length + e;
+      const row = ws1.getRow(rowIdx);
+      row.getCell(2).numFmt = "dd-mm-yyyy";
+      row.getCell(4).value = { formula: `IF(OR(C${rowIdx}="",LEFT(C${rowIdx},1)="—"),"",$J$2)` };
+      row.getCell(7).value = { formula: `IF(AND(ISNUMBER(D${rowIdx}),ISNUMBER(E${rowIdx})),D${rowIdx}-E${rowIdx}-IF(ISNUMBER(F${rowIdx}),F${rowIdx},0),"")` };
+      for (let col = 1; col <= 10; col++) {
+        const cell = row.getCell(col);
+        cell.border = thinBorder;
+        cell.alignment = { horizontal: "center", vertical: "middle" };
+        if (col >= 4) cell.numFmt = "0";
+      }
+      row.height = 18;
+    }
+
+    const lastDataRow = startRow + timeline.length + extraCount - 1;
+    const avgRowIdx = lastDataRow + 1;
+    const conductedTests = getAllConductedTests();
+    const avgVal = (k) => conductedTests.length ? Math.round((conductedTests.reduce((s, r) => s + r[k], 0) / conductedTests.length) * 10) / 10 : "";
+    const colsMap = [
+      [4, "D", "total"], [5, "E", "completed"], [6, "F", "pending"],
+      [7, "G", "absent"], [8, "H", "blooming"], [9, "I", "rising"], [10, "J", "shining"]
+    ];
+
+    ws1.mergeCells(`A${avgRowIdx}:C${avgRowIdx}`);
+    ws1.getCell(`A${avgRowIdx}`).value = {
+      formula: `IF(COUNTIF(E${startRow}:E${lastDataRow},">0")=1,"OVERALL AVERAGE (1 Test)","OVERALL AVERAGE (" & COUNTIF(E${startRow}:E${lastDataRow},">0") & " Tests)")`,
+      result: `OVERALL AVERAGE (${pluralTests(conductedTests.length)})`
+    };
+    colsMap.forEach(([col, colL, key]) => {
+      ws1.getCell(avgRowIdx, col).value = {
+        formula: `IF(COUNTIF(E${startRow}:E${lastDataRow},">0")>0,ROUND(AVERAGEIFS(${colL}${startRow}:${colL}${lastDataRow},E${startRow}:E${lastDataRow},">0"),1),"")`,
+        result: avgVal(key)
+      };
+      ws1.getCell(avgRowIdx, col).numFmt = "0.#";
+    });
+    for (let col = 1; col <= 10; col++) {
+      const cell = ws1.getCell(avgRowIdx, col);
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD1D5DB" } };
+      cell.font = { bold: true, size: 10 };
+      cell.alignment = { horizontal: col === 1 ? "left" : "center", vertical: "middle" };
       cell.border = thinBorder;
     }
-    row.height = 20;
-  });
+    ws1.getRow(avgRowIdx).height = 22;
 
-  // Row 13: Overall Average
-  const r13 = ws2.getRow(13);
-  r13.getCell(2).value = { formula: "SUM(B6:B12)", result: conductedTests.length };
-  r13.getCell(3).value = {
-    formula: `"OVERALL AVERAGE (" & B13 & " Tests)"`,
-    result: `OVERALL AVERAGE (${conductedTests.length} Tests)`
-  };
-  colsMap.forEach(([c, colL, key]) => {
-    r13.getCell(c).value = {
-      formula: `IF(COUNT(${s1Ref}!${colL}${startRow}:${colL}${lastDataRow})>0,ROUND(AVERAGE(${s1Ref}!${colL}${startRow}:${colL}${lastDataRow}),0),"")`,
-      result: avgVal(key)
+    const keyRowIdx = avgRowIdx + 1;
+    ws1.mergeCells(`A${keyRowIdx}:J${keyRowIdx}`);
+    ws1.getCell(`A${keyRowIdx}`).value =
+      `Highlight Key (Monochrome Print Friendly, Strength ${strength}):  Shaded Box = High Blooming Stars (≥${th.blooming}, needs focus)  |  Underlined = Top Shining Stars (≥${th.shining})  |  Bold Absent = Absent ≥${th.absent} students`;
+    ws1.getCell(`A${keyRowIdx}`).font = { italic: true, size: 9, color: { argb: "FF374151" } };
+    ws1.getCell(`A${keyRowIdx}`).alignment = { horizontal: "center", vertical: "middle" };
+
+    // SHEET 2 (fully dynamic for any number of subjects!)
+    const subjects = getSubjects();
+    const ws2 = wb.addWorksheet("2. Subject-Wise Analysis", {
+      views: [{ state: "frozen", ySplit: 5 }],
+      pageSetup: {
+        orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 1,
+        margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 }
+      }
+    });
+    ws2.columns = [
+      { width: 8 }, { width: 12 }, { width: 22 }, { width: 13 }, { width: 13 },
+      { width: 13 }, { width: 11 }, { width: 16 }, { width: 16 }, { width: 16 }
+    ];
+
+    ws2.mergeCells("A1:J1");
+    ws2.getCell("A1").value = titleBanner;
+    ws2.getCell("A1").font = { name: "Calibri", size: 14, bold: true, color: { argb: "FF111827" } };
+    ws2.getCell("A1").alignment = { horizontal: "center", vertical: "middle" };
+    ws2.getRow(1).height = 26;
+
+    ws2.mergeCells("A2:B2");
+    ws2.getCell("A2").value = "NAME OF THE SCHOOL:";
+    ws2.getCell("A2").font = { bold: true, size: 10 };
+    ws2.mergeCells("C2:E2");
+    ws2.getCell("C2").value = { formula: `IF('1. Daily Slip Test Log'!C2="","",'1. Daily Slip Test Log'!C2)`, result: state.school.name };
+    ws2.getCell("C2").font = { bold: true, size: 10 };
+    ws2.getCell("F2").value = "UDISE NO:";
+    ws2.getCell("F2").font = { bold: true, size: 10 };
+    ws2.mergeCells("G2:H2");
+    ws2.getCell("G2").value = { formula: `IF('1. Daily Slip Test Log'!G2="","",'1. Daily Slip Test Log'!G2)`, result: state.school.udise };
+    ws2.getCell("G2").font = { bold: true, size: 10 };
+    ws2.getCell("I2").value = "STRENGTH:";
+    ws2.getCell("I2").font = { bold: true, size: 10 };
+    ws2.getCell("J2").value = { formula: `IF('1. Daily Slip Test Log'!J2="","",'1. Daily Slip Test Log'!J2 & " Students")`, result: `${strength} Students` };
+    ws2.getCell("J2").font = { bold: true, size: 10 };
+    for (let col = 1; col <= 10; col++) ws2.getCell(2, col).border = thinBorder;
+    ws2.getRow(2).height = 20;
+
+    ws2.mergeCells("A4:J4");
+    ws2.getCell("A4").value = "2. SUBJECT-WISE DETAILED RESULTS & AVERAGES (AUTO-CALCULATED FROM SHEET 1)";
+    ws2.getCell("A4").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F2937" } };
+    ws2.getCell("A4").font = { bold: true, size: 11, color: { argb: "FFFFFFFF" } };
+    ws2.getCell("A4").alignment = { horizontal: "left", vertical: "middle", indent: 1 };
+    ws2.getRow(4).height = 22;
+
+    const s2r5 = ws2.getRow(5);
+    s2r5.values = [
+      "S.No", "Tests\nConducted", "Subject", "Avg Total\nStudents",
+      "Avg\nCompleted", "Avg\nPending", "Avg\nAbsent",
+      `Avg Blooming\nStars (0-${c.bloomingMax})`,
+      `Avg Rising\nStars (${c.risingMin}-${c.risingMax})`,
+      `Avg Shining\nStars (${c.shiningMin}-${maxM})`
+    ];
+    s2r5.height = 38;
+    for (let col = 1; col <= 10; col++) {
+      const cell = s2r5.getCell(col);
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
+      cell.font = { bold: true, size: 10 };
+      cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+      cell.border = thinBorder;
+    }
+
+    const s1Ref = `'1. Daily Slip Test Log'`;
+    const firstSubjRow = 6;
+    subjects.forEach((subj, i) => {
+      const rIdx = firstSubjRow + i;
+      const row = ws2.getRow(rIdx);
+      const matches = conductedTests.filter((t) => t.subject === subj.key);
+      const mAvg = (k) => (matches.length ? Math.round((matches.reduce((s, r) => s + r[k], 0) / matches.length) * 10) / 10 : "");
+
+      row.getCell(1).value = i + 1;
+      row.getCell(2).value = {
+        formula: `COUNTIFS(${s1Ref}!$C$${startRow}:$C$${lastDataRow},C${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0")`,
+        result: matches.length
+      };
+      row.getCell(3).value = subj.name;
+      colsMap.forEach(([col, colL, key]) => {
+        row.getCell(col).value = {
+          formula: `IF(COUNTIFS(${s1Ref}!$C$${startRow}:$C$${lastDataRow},C${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0")>0,ROUND(AVERAGEIFS(${s1Ref}!${colL}$${startRow}:${colL}$${lastDataRow},${s1Ref}!$C$${startRow}:$C$${lastDataRow},C${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0"),1),"")`,
+          result: mAvg(key)
+        };
+        row.getCell(col).numFmt = "0.#";
+      });
+
+      const bg = i % 2 === 0 ? "FFFFFFFF" : "FFFAFAFA";
+      for (let col = 1; col <= 10; col++) {
+        const cell = row.getCell(col);
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } };
+        cell.font = { size: 10, bold: col === 3 };
+        cell.alignment = { horizontal: col === 3 ? "left" : "center", vertical: "middle" };
+        cell.border = thinBorder;
+      }
+      row.height = 20;
+    });
+
+    const lastSubjRow = firstSubjRow + subjects.length - 1;
+    const sumRowIdx = lastSubjRow + 1;
+    const sumRow = ws2.getRow(sumRowIdx);
+    sumRow.getCell(2).value = { formula: `SUM(B${firstSubjRow}:B${lastSubjRow})`, result: conductedTests.length };
+    sumRow.getCell(3).value = {
+      formula: `IF(B${sumRowIdx}=1,"OVERALL AVERAGE (1 Test)","OVERALL AVERAGE (" & B${sumRowIdx} & " Tests)")`,
+      result: `OVERALL AVERAGE (${pluralTests(conductedTests.length)})`
     };
-    r13.getCell(c).numFmt = "0";
-  });
-  for (let c = 1; c <= 10; c++) {
-    const cell = r13.getCell(c);
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD1D5DB" } };
-    cell.font = { bold: true, size: 10 };
-    cell.alignment = { horizontal: c === 3 ? "left" : "center", vertical: "middle" };
-    cell.border = thinBorder;
+    colsMap.forEach(([col, colL, key]) => {
+      sumRow.getCell(col).value = {
+        formula: `IF(COUNTIF(${s1Ref}!E${startRow}:E${lastDataRow},">0")>0,ROUND(AVERAGEIFS(${s1Ref}!${colL}${startRow}:${colL}${lastDataRow},${s1Ref}!E${startRow}:E${lastDataRow},">0"),1),"")`,
+        result: avgVal(key)
+      };
+      sumRow.getCell(col).numFmt = "0.#";
+    });
+    for (let col = 1; col <= 10; col++) {
+      const cell = sumRow.getCell(col);
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD1D5DB" } };
+      cell.font = { bold: true, size: 10 };
+      cell.alignment = { horizontal: col === 3 ? "left" : "center", vertical: "middle" };
+      cell.border = thinBorder;
+    }
+    sumRow.height = 22;
+
+    const notesHdrRow = sumRowIdx + 2;
+    ws2.mergeCells(`A${notesHdrRow}:J${notesHdrRow}`);
+    ws2.getCell(`A${notesHdrRow}`).value = "Key Highlights & Action Focus (Type your school notes below):";
+    ws2.getCell(`A${notesHdrRow}`).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
+    ws2.getCell(`A${notesHdrRow}`).font = { bold: true, size: 10 };
+    ws2.getCell(`A${notesHdrRow}`).border = thinBorder;
+
+    ws2.mergeCells(`A${notesHdrRow + 1}:J${notesHdrRow + 3}`);
+    ws2.getCell(`A${notesHdrRow + 1}`).value = state.notes || "";
+    ws2.getCell(`A${notesHdrRow + 1}`).alignment = { horizontal: "left", vertical: "top", wrapText: true };
+    ws2.getCell(`A${notesHdrRow + 1}`).border = thinBorder;
+    for (let r = notesHdrRow + 1; r <= notesHdrRow + 3; r++) ws2.getRow(r).height = 24;
+
+    const buffer = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `SSC_${safeSlug(state.academicYear)}_100_Days_Action_Plan_${safeSlug(state.school.name)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    showToast("Excel file downloaded with both sheets & live formulas!", "success");
+  } catch (err) {
+    console.error("Excel export error:", err);
+    showToast("Excel export failed. Please try again.", "error");
   }
-  r13.height = 22;
-
-  // Highlights Box
-  ws2.mergeCells("A15:J15");
-  ws2.getCell("A15").value = "Key Highlights & Action Focus (Type your school notes below):";
-  ws2.getCell("A15").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
-  ws2.getCell("A15").font = { bold: true, size: 10 };
-  ws2.getCell("A15").border = thinBorder;
-
-  ws2.mergeCells("A16:J18");
-  ws2.getCell("A16").value = state.notes || "";
-  ws2.getCell("A16").alignment = { horizontal: "left", vertical: "top", wrapText: true };
-  ws2.getCell("A16").border = thinBorder;
-  ws2.getRow(16).height = 22;
-  ws2.getRow(17).height = 22;
-  ws2.getRow(18).height = 22;
-
-  const buffer = await wb.xlsx.writeBuffer();
-  const blob = new Blob([buffer], {
-    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-  });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  const safeSchool = (state.school.name || "School").replace(/[^a-zA-Z0-9_-]/g, "_");
-  a.download = `SSC_2027_100_Days_Action_Plan_${safeSchool}.xlsx`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-  showToast("Excel file downloaded with both sheets & live formulas!");
 }
 
-// Navigation tabs
+// ---------- Event Listeners ----------
+document.getElementById("subjectSelect").addEventListener("change", (e) => {
+  if (!confirmDiscardIfDirty()) {
+    e.target.value = activeSubject;
+    return;
+  }
+  activeSubject = e.target.value;
+  activeST = 1;
+  loadDraftForCurrentST();
+  renderEntryTab();
+});
+
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+      b.classList.remove("active");
+      b.setAttribute("aria-selected", "false");
+    });
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
+    btn.setAttribute("aria-selected", "true");
     const target = btn.dataset.tab;
     document.getElementById(`tab-${target}`).classList.add("active");
 
@@ -1269,12 +1694,13 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   });
 });
 
-// Event listeners
 function handleDateChange(e) {
   draftDate = e.target.value;
   document.getElementById("stDateDisplay").value = formatDateDMY(draftDate);
-  document.getElementById("stDateDisplay").classList.remove("is-invalid");
+  draftDateError = "";
   isDirty = true;
+  renderDateError();
+  renderValidationBanner();
   updateEntryButtons();
 }
 document.getElementById("stDateInput").addEventListener("input", handleDateChange);
@@ -1284,11 +1710,8 @@ document.getElementById("btnOpenCalendar").addEventListener("click", () => {
   if (!isEditing) return;
   const picker = document.getElementById("stDateInput");
   picker.value = draftDate || "";
-  if (typeof picker.showPicker === "function") {
-    picker.showPicker();
-  } else {
-    picker.click();
-  }
+  if (typeof picker.showPicker === "function") picker.showPicker();
+  else picker.click();
 });
 
 document.getElementById("stDateDisplay").addEventListener("input", (e) => {
@@ -1296,18 +1719,20 @@ document.getElementById("stDateDisplay").addEventListener("input", (e) => {
   isDirty = true;
   if (val === "") {
     draftDate = "";
+    draftDateError = "";
     document.getElementById("stDateInput").value = "";
-    e.target.classList.remove("is-invalid");
   } else {
     const iso = parseDMYToISO(val);
     if (iso) {
       draftDate = iso;
+      draftDateError = "";
       document.getElementById("stDateInput").value = iso;
-      e.target.classList.remove("is-invalid");
     } else {
-      e.target.classList.add("is-invalid");
+      draftDateError = "Enter a valid date as DD-MM-YYYY (e.g., 07-12-2026).";
     }
   }
+  renderDateError();
+  renderValidationBanner();
   updateEntryButtons();
 });
 
@@ -1315,46 +1740,41 @@ function handleEditTest() {
   isEditing = true;
   isDirty = false;
   draftErrors = {};
+  draftDateError = "";
   renderEntryTab();
 }
 
 function handleSaveTest() {
-  // Full strict validation across all students before saving
+  const maxM = getMaxMarks();
   const cleanedMarks = {};
   draftErrors = {};
-  for (let idx = 0; idx < state.students.length; idx++) {
-    const raw = draftMarks[idx];
-    const v = validateRawMark(raw);
-    if (!v.valid) {
-      draftErrors[idx] = v.error;
-    } else if (v.type === "ab" || v.type === "num") {
-      cleanedMarks[idx] = v.normalized;
-    }
-  }
+  draftDateError = "";
 
-  if (Object.keys(draftErrors).length > 0) {
-    renderEntryTab();
-    showToast("Cannot save: fix invalid marks (must be 0–20 or AB).", "error");
-    return;
+  for (let idx = 0; idx < state.students.length; idx++) {
+    const v = validateRawMark(draftMarks[idx], maxM);
+    if (!v.valid) draftErrors[idx] = v.error;
+    else if (v.type === "ab" || v.type === "num") cleanedMarks[idx] = v.normalized;
   }
 
   const dateDisplayVal = document.getElementById("stDateDisplay").value.trim();
+  const hasAnyMarks = Object.keys(cleanedMarks).length > 0;
   if (dateDisplayVal !== "") {
     const parsedIso = parseDMYToISO(dateDisplayVal);
-    if (!parsedIso) {
-      document.getElementById("stDateDisplay").classList.add("is-invalid");
-      showToast("Cannot save: enter date as DD-MM-YYYY (e.g., 07-12-2026).", "error");
-      return;
-    }
-    draftDate = parsedIso;
+    if (!parsedIso) draftDateError = "Enter a valid date as DD-MM-YYYY (e.g., 07-12-2026).";
+    else draftDate = parsedIso;
+  } else if (hasAnyMarks) {
+    draftDateError = "Date is required before saving marks.";
   } else {
     draftDate = "";
   }
-  const latestDate = draftDate;
-  state.tests[activeSubject][activeST] = {
-    date: latestDate,
-    marks: cleanedMarks
-  };
+
+  if (draftDateError || Object.keys(draftErrors).length > 0) {
+    renderEntryTab();
+    showToast(draftDateError ? draftDateError : `Cannot save: fix invalid marks (whole 0–${maxM} or AB).`, "error");
+    return;
+  }
+
+  state.tests[activeSubject][activeST] = { date: draftDate, marks: cleanedMarks };
   saveState();
   loadDraftForCurrentST();
   renderEntryTab();
@@ -1375,34 +1795,44 @@ document.getElementById("btnCancelTest").addEventListener("click", handleCancelT
 document.getElementById("btnCancelTestBottom").addEventListener("click", handleCancelTest);
 
 document.getElementById("btnClearTest").addEventListener("click", () => {
-  if (!confirm(`Clear all marks for ${activeSubject} ST-${activeST}?`)) return;
-  state.tests[activeSubject][activeST].marks = {};
+  if (!isEditing) return showToast("Click Edit first to clear this Slip Test.", "info");
+  if (!confirm(`Clear all marks AND date for ${activeSubject} ST-${activeST}?`)) return;
+  state.tests[activeSubject][activeST] = { date: "", marks: {} };
   saveState();
   loadDraftForCurrentST();
   renderEntryTab();
-  showToast(`Cleared ${activeSubject} ST-${activeST}.`, "info");
+  showToast(`Cleared ${activeSubject} ST-${activeST} (marks and date).`, "info");
 });
 
 document.getElementById("btnDownloadExcel").addEventListener("click", downloadExcel);
+document.getElementById("btnDownloadExcelS1").addEventListener("click", downloadExcel);
+document.getElementById("btnDownloadExcelS2").addEventListener("click", downloadExcel);
+
+function confirmExportIfDirty() {
+  if (!isDirty) return true;
+  return confirm("You have unsaved changes on Marks Entry. Export the last saved data instead?");
+}
 
 document.getElementById("btnExportJson").addEventListener("click", () => {
-  downloadJson({ type: "full", data: state }, "ssc2027_data.json");
+  if (!confirmExportIfDirty()) return;
+  downloadJson({ type: "full", version: 3, data: state }, `ssc_${safeSlug(state.academicYear)}_data.json`);
   showToast("Data exported! You can save or share this file.", "success");
 });
 
 document.getElementById("btnExportAll").addEventListener("click", () => {
-  downloadJson({ type: "full", data: state }, "ssc2027_data.json");
+  if (!confirmExportIfDirty()) return;
+  downloadJson({ type: "full", version: 3, data: state }, `ssc_${safeSlug(state.academicYear)}_data.json`);
   showToast("Data exported!", "success");
 });
 
 document.getElementById("btnShareSubject").addEventListener("click", () => {
+  if (!confirmExportIfDirty()) return;
   const payload = {
-    type: "subject",
-    subject: activeSubject,
-    tests: state.tests[activeSubject]
+    type: "subject", version: 3, academicYear: state.academicYear,
+    maxMarks: getMaxMarks(), subject: activeSubject,
+    students: [...state.students], tests: state.tests[activeSubject]
   };
-  const safeSubj = activeSubject.replace(/[^a-zA-Z0-9]/g, "_");
-  downloadJson(payload, `ssc2027_${safeSubj}.json`);
+  downloadJson(payload, `ssc_${safeSlug(state.academicYear)}_${safeSlug(activeSubject)}.json`);
   showToast(`${activeSubject} exported! Send it on WhatsApp to import.`, "success");
 });
 
@@ -1413,6 +1843,8 @@ document.getElementById("btnImportMerge").addEventListener("click", () => {
     showImportStatus("✕ Import failed: Please choose a .json file first.", "error");
     return showToast("Import failed: choose a .json file first.", "error");
   }
+  if (!confirmDiscardIfDirty()) return;
+
   const reader = new FileReader();
   reader.onerror = () => {
     showImportStatus("✕ Import failed: Could not read the selected file.", "error");
@@ -1422,33 +1854,60 @@ document.getElementById("btnImportMerge").addEventListener("click", () => {
     try {
       const parsed = JSON.parse(reader.result);
       if (parsed.type === "subject" && parsed.subject && parsed.tests && typeof parsed.tests === "object") {
-        const validSubject = SUBJECTS.find((s) => s.key === parsed.subject);
-        if (!validSubject) {
-          showImportStatus(`✕ Import failed: Unknown subject "${parsed.subject}".`, "error");
-          return showToast(`Import failed: unknown subject.`, "error");
+        const subj = getSubjects().find((s) => s.key === parsed.subject);
+        if (!subj) {
+          showImportStatus(`✕ Import failed: Subject "${parsed.subject}" is not configured in ${state.academicYear}. Add it in Subjects first.`, "error");
+          return showToast("Import failed: subject not found.", "error");
         }
-        state.tests[parsed.subject] = parsed.tests;
+        const srcStudents = Array.isArray(parsed.students) ? parsed.students : null;
+        if (!srcStudents && !confirm("This older subject file doesn't include student names. Marks will be matched by row number. Continue?")) return;
+        const maxM = getMaxMarks();
+        let totalSkipped = 0, totalUnmatched = 0, withMarks = 0;
+        const nextSubjTests = {};
+        for (let i = 1; i <= subj.maxST; i++) {
+          const srcTest = parsed.tests[i] || parsed.tests[String(i)] || { date: "", marks: {} };
+          const safeDate = isValidISODate(srcTest.date) ? srcTest.date : "";
+          const { cleaned, skippedInvalid, unmatchedStudents } = sanitizeImportedMarks(srcTest.marks, srcStudents, state.students, maxM);
+          totalSkipped += skippedInvalid;
+          totalUnmatched += unmatchedStudents;
+          if (Object.keys(cleaned).length > 0) withMarks++;
+          nextSubjTests[i] = { date: safeDate, marks: cleaned };
+        }
+        state.tests[subj.key] = nextSubjTests;
         saveState();
         loadDraftForCurrentST();
         renderEntryTab();
-        const count = Object.keys(parsed.tests).filter((k) => {
-          const m = parsed.tests[k]?.marks || {};
-          return Object.keys(m).length > 0;
-        }).length;
-        const msg = `✓ Success: Imported ${parsed.subject} (${count} slip test${count === 1 ? "" : "s"} with marks) from "${file.name}".`;
-        showImportStatus(msg, "success");
-        showToast(`Imported ${parsed.subject} successfully!`, "success");
-      } else if (parsed.type === "full" && parsed.data && parsed.data.tests && Array.isArray(parsed.data.students)) {
-        state = parsed.data;
+        const warns = [];
+        if (totalSkipped > 0) warns.push(`${totalSkipped} invalid mark(s) skipped`);
+        if (totalUnmatched > 0) warns.push(`${totalUnmatched} student entry(s) unmatched`);
+        const warnText = warns.length ? ` (Warning: ${warns.join("; ")})` : "";
+        showImportStatus(`✓ Success: Imported ${subj.name} (${pluralTests(withMarks)} with marks) into ${state.academicYear}${warnText}.`, warns.length ? "info" : "success");
+        showToast(`Imported ${subj.name}!`, "success");
+      } else if (parsed.type === "full" && parsed.data && typeof parsed.data === "object" && Array.isArray(parsed.data.students) && parsed.data.tests && typeof parsed.data.tests === "object") {
+        const nextYearData = normalizeYearData(parsed.data, parsed.data.academicYear || state.academicYear);
+        const maxM = nextYearData.maxMarks;
+        let totalSkipped = 0;
+        nextYearData.subjects.forEach((s) => {
+          for (let i = 1; i <= s.maxST; i++) {
+            const { cleaned, skippedInvalid } = sanitizeImportedMarks(nextYearData.tests[s.key][i].marks, null, nextYearData.students, maxM);
+            totalSkipped += skippedInvalid;
+            nextYearData.tests[s.key][i].marks = cleaned;
+          }
+        });
+        store.years[nextYearData.academicYear] = nextYearData;
+        store.activeYear = nextYearData.academicYear;
+        state = store.years[store.activeYear];
         saveState();
-        updateHeaderInfo();
+        updateDynamicLabels();
+        rebuildSubjectSelect();
+        rebuildGradeScopeFilter();
         loadDraftForCurrentST();
         renderSettingsTab();
         renderEntryTab();
         const totalConducted = getAllConductedTests().length;
-        const msg = `✓ Success: Imported data (${state.students.length} students, ${totalConducted} conducted test${totalConducted === 1 ? "" : "s"}) from "${file.name}".`;
-        showImportStatus(msg, "success");
-        showToast("Data imported successfully!", "success");
+        const warnText = totalSkipped > 0 ? ` (Warning: ${totalSkipped} invalid mark(s) skipped)` : "";
+        showImportStatus(`✓ Success: Imported ${state.academicYear} (${state.students.length} students, ${pluralTests(totalConducted)})${warnText}.`, totalSkipped > 0 ? "info" : "success");
+        showToast(`Imported ${state.academicYear}!`, "success");
       } else {
         showImportStatus("✕ Import failed: Unrecognized file format. Use a file exported by this app.", "error");
         showToast("Import failed: unrecognized file format.", "error");
@@ -1460,6 +1919,156 @@ document.getElementById("btnImportMerge").addEventListener("click", () => {
     }
   };
   reader.readAsText(file);
+});
+
+// Academic Year Switcher & + New Year
+document.getElementById("yearSwitcher").addEventListener("change", (e) => {
+  if (!confirmDiscardIfDirty()) { e.target.value = store.activeYear; return; }
+  store.activeYear = e.target.value;
+  state = store.years[store.activeYear];
+  activeST = 1;
+  gradeScope = "all";
+  ensureValidActiveSelection();
+  saveState();
+  updateDynamicLabels();
+  rebuildSubjectSelect();
+  rebuildGradeScopeFilter();
+  loadDraftForCurrentST();
+  renderSettingsTab();
+  showToast(`Switched to Academic Year ${state.academicYear}.`, "info");
+});
+
+document.getElementById("btnNewYear").addEventListener("click", () => {
+  if (!confirmDiscardIfDirty()) return;
+  const suggestion = (() => {
+    const m = state.academicYear.match(/^(\d{4})-(\d{2})$/);
+    if (!m) return "2027-28";
+    const y = Number(m[1]) + 1;
+    return `${y}-${String((y + 1) % 100).padStart(2, "0")}`;
+  })();
+  const yearLabel = prompt("Enter new Academic Year label (e.g., 2027-28):", suggestion);
+  if (yearLabel === null) return;
+  const trimmed = yearLabel.trim();
+  if (!trimmed) return showToast("Academic year cannot be empty.", "error");
+  if (store.years[trimmed]) return showToast(`Academic year "${trimmed}" already exists.`, "error");
+
+  const copiedSubjects = cloneObj(state.subjects);
+  store.years[trimmed] = {
+    academicYear: trimmed,
+    maxMarks: getMaxMarks(),
+    school: cloneObj(state.school),
+    notes: "• Strongest Subject: \n• Subject Needing Immediate Focus (High Blooming Stars): \n• Action Plan for Next Slip Test: ",
+    subjects: copiedSubjects,
+    holidays: [],
+    students: ["Student 1"],
+    tests: createEmptyTests(copiedSubjects)
+  };
+  store.activeYear = trimmed;
+  state = store.years[trimmed];
+  activeSubject = state.subjects[0].key;
+  activeST = 1;
+  gradeScope = "all";
+  saveState();
+  updateDynamicLabels();
+  rebuildSubjectSelect();
+  rebuildGradeScopeFilter();
+  loadDraftForCurrentST();
+  renderSettingsTab();
+  showToast(`Created ${trimmed}! Your ${Object.keys(store.years).length - 1} previous year(s) are safely preserved.`, "success");
+});
+
+document.getElementById("btnSaveSchool").addEventListener("click", () => {
+  const name = document.getElementById("settingSchoolName").value.trim();
+  const udise = document.getElementById("settingUdise").value.trim();
+  const maxM = Math.round(Number(document.getElementById("settingMaxMarks").value));
+  if (!name) return showToast("School name cannot be empty.", "error");
+  if (!udise) return showToast("UDISE number cannot be empty.", "error");
+  if (Number.isNaN(maxM) || maxM < 5 || maxM > 100) return showToast("Max Marks must be between 5 and 100.", "error");
+  state.school.name = name;
+  state.school.udise = udise;
+  state.maxMarks = maxM;
+  saveState();
+  updateDynamicLabels();
+  renderSubjectsConfig();
+  showToast("Settings saved!", "success");
+});
+
+document.getElementById("btnAddSubject").addEventListener("click", () => {
+  const name = document.getElementById("newSubjectName").value.trim().toUpperCase();
+  const shortRaw = document.getElementById("newSubjectShort").value.trim().toUpperCase();
+  const maxST = Math.round(Number(document.getElementById("newSubjectMaxST").value));
+  if (!name) return showToast("Enter a subject name first.", "error");
+  if (Number.isNaN(maxST) || maxST < 1 || maxST > 25) return showToast("Max Slip Tests must be 1–25.", "error");
+  if (state.subjects.some((s) => s.key === name || s.name.toUpperCase() === name)) {
+    return showToast(`Subject "${name}" already exists.`, "error");
+  }
+  const short = (shortRaw || name.replace(/[^A-Z0-9]/g, "").slice(0, 3) || "SUB").slice(0, 5);
+  state.subjects.push({ key: name, name, short, maxST });
+  state.tests[name] = {};
+  for (let i = 1; i <= maxST; i++) state.tests[name][i] = { date: "", marks: {} };
+  document.getElementById("newSubjectName").value = "";
+  document.getElementById("newSubjectShort").value = "";
+  saveState();
+  renderSubjectsConfig();
+  rebuildSubjectSelect();
+  rebuildGradeScopeFilter();
+  showToast(`Added subject "${name}" (Max ${maxST} STs).`, "success");
+});
+
+document.getElementById("btnAddHoliday").addEventListener("click", () => {
+  const dateRaw = document.getElementById("newHolidayDate").value.trim();
+  const label = document.getElementById("newHolidayLabel").value.trim();
+  const iso = parseDMYToISO(dateRaw);
+  if (!iso) return showToast("Enter holiday date as DD-MM-YYYY.", "error");
+  if (!label) return showToast("Enter a holiday label.", "error");
+  const formattedLabel = label.startsWith("—") ? label : `— ${label.toUpperCase()} —`;
+  state.holidays.push({ date: iso, label: formattedLabel });
+  state.holidays = normalizeHolidays(state.holidays);
+  document.getElementById("newHolidayDate").value = "";
+  document.getElementById("newHolidayLabel").value = "";
+  saveState();
+  renderHolidaysConfig();
+  showToast("Holiday added.", "success");
+});
+
+document.getElementById("btnGenWeekends").addEventListener("click", () => {
+  const startIso = parseDMYToISO(document.getElementById("genStartDate").value.trim());
+  const endIso = parseDMYToISO(document.getElementById("genEndDate").value.trim());
+  if (!startIso || !endIso) return showToast("Enter start and end dates as DD-MM-YYYY.", "error");
+  if (endIso < startIso) return showToast("End date must be on or after start date.", "error");
+  const [sy, sm, sd] = startIso.split("-").map(Number);
+  const [ey, em, ed] = endIso.split("-").map(Number);
+  const cur = new Date(sy, sm - 1, sd);
+  const end = new Date(ey, em - 1, ed);
+  const dayDiff = Math.round((end - cur) / 86400000);
+  if (dayDiff > 370) return showToast("Please pick a range up to 1 year.", "error");
+
+  let added = 0;
+  while (cur <= end) {
+    const dow = cur.getDay();
+    const dom = cur.getDate();
+    const iso = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}-${String(dom).padStart(2, "0")}`;
+    if (dow === 0) {
+      state.holidays.push({ date: iso, label: "— SUNDAY (Holiday) —" });
+      added++;
+    } else if (dow === 6 && dom >= 8 && dom <= 14) {
+      state.holidays.push({ date: iso, label: "— 2nd SATURDAY (Holiday) —" });
+      added++;
+    }
+    cur.setDate(cur.getDate() + 1);
+  }
+  state.holidays = normalizeHolidays(state.holidays);
+  saveState();
+  renderHolidaysConfig();
+  showToast(`Generated ${added} weekend holiday entries.`, "success");
+});
+
+document.getElementById("btnClearHolidays").addEventListener("click", () => {
+  if (!confirm(`Clear all holidays for ${state.academicYear}?`)) return;
+  state.holidays = [];
+  saveState();
+  renderHolidaysConfig();
+  showToast("Holidays cleared.", "info");
 });
 
 document.getElementById("gradeScopeFilter").addEventListener("change", (e) => {
@@ -1478,28 +2087,28 @@ document.getElementById("schoolNotesInput").addEventListener("input", (e) => {
   saveState();
 });
 
-document.getElementById("btnSaveSchool").addEventListener("click", () => {
-  state.school.name = document.getElementById("settingSchoolName").value.trim() || "ZPHS Madugula";
-  state.school.udise = document.getElementById("settingUdise").value.trim() || "28170301007";
-  saveState();
-  updateHeaderInfo();
-  showToast("School details saved.");
-});
-
 document.getElementById("btnAddStudent").addEventListener("click", () => {
   const inp = document.getElementById("newStudentName");
   const name = inp.value.trim();
-  if (!name) return;
+  if (!name) return showToast("Enter a student name first.", "error");
+  if (state.students.some((n) => n.toLowerCase() === name.toLowerCase())) {
+    return showToast(`"${name}" is already in the student list.`, "error");
+  }
   state.students.push(name);
   inp.value = "";
   saveState();
-  updateHeaderInfo();
+  updateDynamicLabels();
   renderSettingsTab();
-  showToast(`Added ${name}.`);
+  showToast(`Added "${name}".`, "success");
+});
+
+document.getElementById("newStudentName").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); document.getElementById("btnAddStudent").click(); }
 });
 
 // Boot
-initSubjectSelect();
-updateHeaderInfo();
+updateDynamicLabels();
+rebuildSubjectSelect();
+rebuildGradeScopeFilter();
 loadDraftForCurrentST();
 renderEntryTab();
