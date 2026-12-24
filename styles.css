@@ -607,8 +607,35 @@ th.col-sno, td.col-sno { width: 52px; font-weight: 600; color: var(--muted); }
 
 .roster-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 8px;
+}
+.roster-item.is-editing {
+  background: var(--primary-soft);
+  border-color: #93c5fd;
+  flex-wrap: wrap;
+}
+.roster-edit-input {
+  flex: 1;
+  min-width: 120px;
+  padding: 5px 8px !important;
+  font-size: 13px !important;
+}
+.roster-item button.edit-btn {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary);
+  border: 1px solid #bfdbfe;
+  background: var(--primary-soft);
+  padding: 3px 8px;
+}
+.roster-item button.edit-btn:hover { background: #dbeafe; }
+.compact-date-wrap {
+  width: 196px;
+}
+.compact-date-wrap input[type="text"] {
+  padding: 7px 9px;
+  font-size: 13px;
 }
 .roster-item {
   display: flex;
