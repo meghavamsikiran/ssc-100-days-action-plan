@@ -672,8 +672,10 @@ function updateCloudButtons() {
   const disconnected = !getCloudUrl();
   const pullBtn = document.getElementById("btnCloudPull");
   const pushBtn = document.getElementById("btnCloudPush");
+  const discBtn = document.getElementById("btnCloudDisconnect");
   if (pullBtn) pullBtn.disabled = disconnected;
   if (pushBtn) pushBtn.disabled = disconnected;
+  if (discBtn) discBtn.disabled = disconnected;
 }
 
 async function pullFromCloud(silent = false) {
@@ -811,9 +813,8 @@ function rebuildSectionFilters() {
   const newStuYear = document.getElementById("newStudentYear");
   if (newStuYear) {
     const years = Object.keys(store.years).sort();
-    const prevY = newStuYear.value;
     newStuYear.innerHTML = years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");
-    newStuYear.value = years.includes(prevY) ? prevY : store.activeYear;
+    newStuYear.value = store.activeYear;
   }
   const newStuSec = document.getElementById("newStudentSection");
   if (newStuSec) {
@@ -2687,7 +2688,10 @@ function renderCalendarModal() {
   const daysInMonth = new Date(calViewYear, calViewMonth + 1, 0).getDate();
   const selectedIso = calTargetInput ? String(calTargetInput.value || "").trim() : "";
   const todayIso = getTodayISO();
-  const holidaySet = new Set((state.holidays || []).map((h) => h.date));
+  const holidayMap = new Map();
+  (state.holidays || []).forEach((h) => {
+    if (!holidayMap.has(h.date)) holidayMap.set(h.date, h.label.replace(/^[—\s]+|[—\s]+$/g, ""));
+  });
 
   for (let i = 0; i < firstDow; i++) {
     const empty = document.createElement("span");
@@ -2700,7 +2704,13 @@ function renderCalendarModal() {
     btn.type = "button";
     btn.className = "cal-day";
     btn.textContent = String(day);
-    if (holidaySet.has(iso)) btn.classList.add("is-holiday");
+    const holLabel = holidayMap.get(iso);
+    const fullLabel = `${day} ${CAL_MONTHS[calViewMonth]} ${calViewYear}${holLabel ? ` — ${holLabel}` : ""}`;
+    btn.setAttribute("aria-label", fullLabel);
+    if (holLabel) {
+      btn.classList.add("is-holiday");
+      btn.title = holLabel;
+    }
     if (iso === todayIso) btn.classList.add("is-today");
     if (iso === selectedIso) btn.classList.add("is-selected");
     btn.addEventListener("click", () => applyCalendarDate(iso));
@@ -2712,12 +2722,18 @@ function openCalendarModal(inputEl) {
   const modal = document.getElementById("calModal");
   if (!modal || !inputEl || inputEl.disabled) return;
   calTargetInput = inputEl;
+  const trigger = document.getElementById(`${inputEl.id}Trigger`);
+  if (trigger) trigger.setAttribute("aria-expanded", "true");
   const seedIso = isValidISODate(inputEl.value) ? inputEl.value : getTodayISO();
   const [y, m] = seedIso.split("-").map(Number);
   calViewYear = y;
   calViewMonth = m - 1;
   renderCalendarModal();
   modal.classList.remove("hidden");
+  const focusTarget = modal.querySelector(".cal-day.is-selected")
+    || modal.querySelector(".cal-day.is-today")
+    || document.getElementById("calCloseBtn");
+  if (focusTarget && typeof focusTarget.focus === "function") focusTarget.focus();
 }
 
 function closeCalendarModal() {
@@ -2727,17 +2743,21 @@ function closeCalendarModal() {
   calTargetInput = null;
   if (prev) {
     const trigger = document.getElementById(`${prev.id}Trigger`);
-    if (trigger && typeof trigger.focus === "function") trigger.focus();
+    if (trigger) {
+      trigger.setAttribute("aria-expanded", "false");
+      if (typeof trigger.focus === "function") trigger.focus();
+    }
   }
 }
 
 function applyCalendarDate(iso) {
   if (!calTargetInput) return;
   const input = calTargetInput;
+  const changed = String(input.value || "") !== String(iso || "");
   input.value = iso;
   syncDateFieldState(input);
   closeCalendarModal();
-  if (input.id === "stDateInput") {
+  if (input.id === "stDateInput" && changed) {
     handleDateChange({ target: input });
   }
 }
@@ -2760,7 +2780,24 @@ function initCustomDatePickers() {
     document.getElementById("calTodayBtn")?.addEventListener("click", () => applyCalendarDate(getTodayISO()));
     document.getElementById("calClearBtn")?.addEventListener("click", () => applyCalendarDate(""));
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !modal.classList.contains("hidden")) closeCalendarModal();
+      if (modal.classList.contains("hidden")) return;
+      if (e.key === "Escape") {
+        closeCalendarModal();
+        return;
+      }
+      if (e.key === "Tab") {
+        const focusables = Array.from(modal.querySelectorAll("button:not(:disabled)"));
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     });
   }
 
@@ -2776,7 +2813,10 @@ function initCustomDatePickers() {
     btn.className = "date-trigger";
     btn.id = `${id}Trigger`;
     btn.dataset.placeholder = placeholder;
-    btn.setAttribute("aria-label", input.getAttribute("aria-label") || "Choose date");
+    btn.setAttribute("aria-haspopup", "dialog");
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-controls", "calModal");
+    btn.setAttribute("aria-label", id === "stDateInput" ? "Date of Test" : (input.getAttribute("aria-label") || "Choose date"));
     btn.addEventListener("click", () => openCalendarModal(input));
     wrap.appendChild(btn);
     syncDateFieldState(input);
@@ -3185,7 +3225,10 @@ document.getElementById("btnSaveSchool").addEventListener("click", () => {
     (yk) => yk !== store.activeYear && store.years[yk].school?.udise === oldSchool.udise
   );
   let targetSchoolIdx = activeIdx;
-  if (sharedWithOtherYears && (oldSchool.name !== name || oldSchool.udise !== udise)) {
+  if (sharedWithOtherYears && oldSchool.name !== name && oldSchool.udise === udise) {
+    return showToast("Another academic year shares this school. Change the UDISE number to save it as a separate school profile.", "error");
+  }
+  if (sharedWithOtherYears && oldSchool.udise !== udise) {
     list.push({ id: "sch_" + Date.now(), name, udise });
     targetSchoolIdx = list.length - 1;
   } else if (list[activeIdx]) {

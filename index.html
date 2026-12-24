@@ -55,9 +55,9 @@
           <select id="entrySectionFilter"></select>
         </div>
         <div class="control-group">
-          <label for="stDateInput">Date of Test</label>
+          <label for="stDateInputTrigger">Date of Test</label>
           <div class="date-field is-empty">
-            <input type="date" id="stDateInput" min="2000-01-01" max="2100-12-31" />
+            <input type="date" id="stDateInput" min="2000-01-01" max="2100-12-31" tabindex="-1" aria-hidden="true" />
             <span class="date-placeholder" aria-hidden="true">Select date</span>
           </div>
           <span class="field-error hidden" id="stDateError"></span>
@@ -369,7 +369,7 @@
           </div>
           <div class="btn-row">
             <div class="date-field date-field-compact is-empty">
-              <input type="date" id="newHolidayDate" class="compact-date-input" aria-label="Holiday date" min="2000-01-01" max="2100-12-31" />
+              <input type="date" id="newHolidayDate" class="compact-date-input" aria-label="Holiday date" min="2000-01-01" max="2100-12-31" tabindex="-1" aria-hidden="true" />
               <span class="date-placeholder" aria-hidden="true">Select date</span>
             </div>
             <input type="text" id="newHolidayLabel" placeholder="Holiday name..." aria-label="Holiday name" class="inline-input" maxlength="60" />
@@ -379,11 +379,11 @@
         <div class="holiday-gen-bar">
           <span class="muted">Auto-fill weekends (Sundays &amp; 2nd Saturdays):</span>
           <div class="date-field date-field-compact is-empty">
-            <input type="date" id="genStartDate" class="compact-date-input" aria-label="Weekend range start date" min="2000-01-01" max="2100-12-31" />
+            <input type="date" id="genStartDate" class="compact-date-input" aria-label="Weekend range start date" min="2000-01-01" max="2100-12-31" tabindex="-1" aria-hidden="true" />
             <span class="date-placeholder" aria-hidden="true">Start date</span>
           </div>
           <div class="date-field date-field-compact is-empty">
-            <input type="date" id="genEndDate" class="compact-date-input" aria-label="Weekend range end date" min="2000-01-01" max="2100-12-31" />
+            <input type="date" id="genEndDate" class="compact-date-input" aria-label="Weekend range end date" min="2000-01-01" max="2100-12-31" tabindex="-1" aria-hidden="true" />
             <span class="date-placeholder" aria-hidden="true">End date</span>
           </div>
           <button type="button" class="btn btn-sm btn-secondary" id="btnGenWeekends">Generate Weekends</button>

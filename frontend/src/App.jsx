@@ -4,12 +4,14 @@ export default function App() {
   const bootedRef = useRef(false);
 
   useEffect(() => {
-    if (bootedRef.current) return;
+    if (bootedRef.current || window.__sscLegacyBooted) return;
     bootedRef.current = true;
+    window.__sscLegacyBooted = true;
     const script = document.createElement("script");
     script.src = "/legacy-app.js";
     script.async = false;
     script.onerror = () => {
+      window.__sscLegacyBooted = false;
       const info = document.getElementById("headerSchoolInfo");
       if (info) info.textContent = "Failed to load app engine. Please refresh the page.";
     };
@@ -66,9 +68,9 @@ export default function App() {
               <select id="entrySectionFilter"></select>
             </div>
             <div className="control-group">
-              <label htmlFor="stDateInput">Date of Test</label>
+              <label htmlFor="stDateInputTrigger">Date of Test</label>
               <div className="date-field is-empty">
-                <input type="date" id="stDateInput" min="2000-01-01" max="2100-12-31" />
+                <input type="date" id="stDateInput" min="2000-01-01" max="2100-12-31" tabIndex={-1} aria-hidden="true" />
                 <span className="date-placeholder" aria-hidden="true">Select date</span>
               </div>
               <span className="field-error hidden" id="stDateError"></span>
@@ -376,7 +378,7 @@ export default function App() {
               </div>
               <div className="btn-row">
                 <div className="date-field date-field-compact is-empty">
-                  <input type="date" id="newHolidayDate" className="compact-date-input" aria-label="Holiday date" min="2000-01-01" max="2100-12-31" />
+                  <input type="date" id="newHolidayDate" className="compact-date-input" aria-label="Holiday date" min="2000-01-01" max="2100-12-31" tabIndex={-1} aria-hidden="true" />
                   <span className="date-placeholder" aria-hidden="true">Select date</span>
                 </div>
                 <input type="text" id="newHolidayLabel" placeholder="Holiday name..." aria-label="Holiday name" className="inline-input" maxLength="60" />
@@ -386,11 +388,11 @@ export default function App() {
             <div className="holiday-gen-bar">
               <span className="muted">Auto-fill weekends (Sundays &amp; 2nd Saturdays):</span>
               <div className="date-field date-field-compact is-empty">
-                <input type="date" id="genStartDate" className="compact-date-input" aria-label="Weekend range start date" min="2000-01-01" max="2100-12-31" />
+                <input type="date" id="genStartDate" className="compact-date-input" aria-label="Weekend range start date" min="2000-01-01" max="2100-12-31" tabIndex={-1} aria-hidden="true" />
                 <span className="date-placeholder" aria-hidden="true">Start date</span>
               </div>
               <div className="date-field date-field-compact is-empty">
-                <input type="date" id="genEndDate" className="compact-date-input" aria-label="Weekend range end date" min="2000-01-01" max="2100-12-31" />
+                <input type="date" id="genEndDate" className="compact-date-input" aria-label="Weekend range end date" min="2000-01-01" max="2100-12-31" tabIndex={-1} aria-hidden="true" />
                 <span className="date-placeholder" aria-hidden="true">End date</span>
               </div>
               <button type="button" className="btn btn-sm btn-secondary" id="btnGenWeekends">Generate Weekends</button>

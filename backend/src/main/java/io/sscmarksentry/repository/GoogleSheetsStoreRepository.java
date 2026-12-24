@@ -30,13 +30,14 @@ public class GoogleSheetsStoreRepository implements StoreRepository {
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create(targetUrl + sep + "t=" + System.currentTimeMillis()))
                 .timeout(Duration.ofSeconds(25))
+                .header("Accept", "application/json")
                 .GET()
                 .build();
         HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
         if (res.statusCode() < 200 || res.statusCode() >= 300) {
             throw new IllegalStateException("Google Sheets GET failed with HTTP " + res.statusCode());
         }
-        return objectMapper.readTree(res.body());
+        return parseJsonBody(res.body(), "GET");
     }
 
     @Override
@@ -44,6 +45,7 @@ public class GoogleSheetsStoreRepository implements StoreRepository {
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create(targetUrl))
                 .timeout(Duration.ofSeconds(30))
+                .header("Accept", "application/json")
                 .header("Content-Type", "text/plain;charset=utf-8")
                 .POST(HttpRequest.BodyPublishers.ofString(rawJsonPayload))
                 .build();
@@ -51,6 +53,15 @@ public class GoogleSheetsStoreRepository implements StoreRepository {
         if (res.statusCode() < 200 || res.statusCode() >= 300) {
             throw new IllegalStateException("Google Sheets POST failed with HTTP " + res.statusCode());
         }
-        return objectMapper.readTree(res.body());
+        return parseJsonBody(res.body(), "POST");
+    }
+
+    private JsonNode parseJsonBody(String body, String method) throws Exception {
+        String trimmed = body == null ? "" : body.trim();
+        if (trimmed.isEmpty() || trimmed.startsWith("<")) {
+            throw new IllegalStateException("Google Sheets " + method + " returned a non-JSON response");
+        }
+        return objectMapper.readTree(trimmed);
     }
 }
+

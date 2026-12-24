@@ -482,6 +482,9 @@ th.col-sno, td.col-sno { width: 52px; font-weight: 600; color: var(--muted); }
   border-bottom: 1px solid #cbd5e1;
   border-top: 1px solid #cbd5e1;
 }
+.excel-table thead th {
+  box-shadow: inset 0 -1px 0 #cbd5e1;
+}
 .excel-table thead tr:first-child th:first-child {
   border-left: 1px solid #cbd5e1;
 }
@@ -946,6 +949,8 @@ input:read-only {
   position: relative;
   width: 100%;
   max-width: 320px;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   background: #fff;
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -1007,6 +1012,10 @@ input:read-only {
   justify-content: center;
 }
 .cal-day:hover { background: var(--primary-soft); color: var(--primary); }
+.cal-day:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.28);
+}
 .cal-day.is-holiday { background: #fef2f2; color: #b91c1c; }
 .cal-day.is-today { border-color: #93c5fd; }
 .cal-day.is-selected {
