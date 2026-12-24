@@ -172,6 +172,19 @@ function validateRawMark(val) {
   return { valid: false, error: `Enter marks (0–${MAX_MARKS}) or AB only.` };
 }
 
+function parseDMYToISO(str) {
+  if (!str) return "";
+  const s = str.trim();
+  if (s === "") return "";
+  const m = s.match(/^(\d{2})[-\/\s.](\d{2})[-\/\s.](\d{4})$/);
+  if (!m) return null;
+  const dd = Number(m[1]), mm = Number(m[2]), yyyy = Number(m[3]);
+  if (mm < 1 || mm > 12 || dd < 1 || dd > 31 || yyyy < 2000 || yyyy > 2100) return null;
+  const d = new Date(yyyy, mm - 1, dd);
+  if (d.getFullYear() !== yyyy || d.getMonth() !== mm - 1 || d.getDate() !== dd) return null;
+  return `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+}
+
 function formatDateDMY(iso) {
   if (!iso) return "";
   const parts = iso.split("-");
@@ -435,6 +448,8 @@ function updateEntryButtons() {
   const btnCancelBottom = document.getElementById("btnCancelTestBottom");
   const bottomStatus = document.getElementById("entryBottomStatus");
   const dateInput = document.getElementById("stDateInput");
+  const dateDisplay = document.getElementById("stDateDisplay");
+  const calBtn = document.getElementById("btnOpenCalendar");
   const savedHasData = computeSTStats(activeSubject, activeST).hasActivity;
 
   if (isEditing) {
@@ -451,6 +466,10 @@ function updateEntryButtons() {
     bottomStatus.textContent = isDirty ? "You have unsaved changes." : "Editing date & marks — click Save when done.";
     dateInput.disabled = false;
     dateInput.removeAttribute("disabled");
+    dateDisplay.disabled = false;
+    dateDisplay.removeAttribute("disabled");
+    calBtn.disabled = false;
+    calBtn.removeAttribute("disabled");
   } else {
     badge.className = "badge badge-saved";
     badge.textContent = "Saved";
@@ -463,6 +482,10 @@ function updateEntryButtons() {
     bottomStatus.textContent = "All changes saved. Click Edit to change date or marks.";
     dateInput.disabled = true;
     dateInput.setAttribute("disabled", "disabled");
+    dateDisplay.disabled = true;
+    dateDisplay.setAttribute("disabled", "disabled");
+    calBtn.disabled = true;
+    calBtn.setAttribute("disabled", "disabled");
   }
 }
 
@@ -470,6 +493,8 @@ function renderEntryTab() {
   const subj = SUBJECTS.find((x) => x.key === activeSubject);
 
   document.getElementById("stDateInput").value = draftDate || "";
+  document.getElementById("stDateDisplay").value = formatDateDMY(draftDate || "");
+  document.getElementById("stDateDisplay").classList.remove("is-invalid");
   document.getElementById("stProgressText").textContent = `ST-${activeST} of ${subj.maxST}`;
   document.getElementById("entryTableTitle").innerHTML = `${subj.name} — S.T - ${activeST} <span id="entryModeBadge" class="badge"></span>`;
 
@@ -483,7 +508,7 @@ function renderEntryTab() {
     const stStats = computeSTStats(activeSubject, i);
     const btn = document.createElement("button");
     btn.className = `st-pill ${i === activeST ? "active" : ""} ${stStats.hasActivity ? "has-data" : ""}`;
-    btn.innerHTML = `<span class="dot"></span> ST-${i}${stStats.date ? ` · ${stStats.date.slice(8, 10)}/${stStats.date.slice(5, 7)}` : ""}`;
+    btn.innerHTML = `<span class="dot"></span> ST-${i}${stStats.date ? ` · ${stStats.date.slice(8, 10)}-${stStats.date.slice(5, 7)}-${stStats.date.slice(0, 4)}` : ""}`;
     btn.addEventListener("click", () => {
       if (i === activeST) return;
       if (!confirmDiscardIfDirty()) return;
@@ -1229,11 +1254,44 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 // Event listeners
 function handleDateChange(e) {
   draftDate = e.target.value;
+  document.getElementById("stDateDisplay").value = formatDateDMY(draftDate);
+  document.getElementById("stDateDisplay").classList.remove("is-invalid");
   isDirty = true;
   updateEntryButtons();
 }
 document.getElementById("stDateInput").addEventListener("input", handleDateChange);
 document.getElementById("stDateInput").addEventListener("change", handleDateChange);
+
+document.getElementById("btnOpenCalendar").addEventListener("click", () => {
+  if (!isEditing) return;
+  const picker = document.getElementById("stDateInput");
+  picker.value = draftDate || "";
+  if (typeof picker.showPicker === "function") {
+    picker.showPicker();
+  } else {
+    picker.click();
+  }
+});
+
+document.getElementById("stDateDisplay").addEventListener("input", (e) => {
+  const val = e.target.value.trim();
+  isDirty = true;
+  if (val === "") {
+    draftDate = "";
+    document.getElementById("stDateInput").value = "";
+    e.target.classList.remove("is-invalid");
+  } else {
+    const iso = parseDMYToISO(val);
+    if (iso) {
+      draftDate = iso;
+      document.getElementById("stDateInput").value = iso;
+      e.target.classList.remove("is-invalid");
+    } else {
+      e.target.classList.add("is-invalid");
+    }
+  }
+  updateEntryButtons();
+});
 
 function handleEditTest() {
   isEditing = true;
@@ -1262,8 +1320,19 @@ function handleSaveTest() {
     return;
   }
 
-  const latestDate = document.getElementById("stDateInput").value || draftDate;
-  draftDate = latestDate;
+  const dateDisplayVal = document.getElementById("stDateDisplay").value.trim();
+  if (dateDisplayVal !== "") {
+    const parsedIso = parseDMYToISO(dateDisplayVal);
+    if (!parsedIso) {
+      document.getElementById("stDateDisplay").classList.add("is-invalid");
+      showToast("Cannot save: enter date as DD-MM-YYYY (e.g., 07-12-2026).", "error");
+      return;
+    }
+    draftDate = parsedIso;
+  } else {
+    draftDate = "";
+  }
+  const latestDate = draftDate;
   state.tests[activeSubject][activeST] = {
     date: latestDate,
     marks: cleanedMarks
