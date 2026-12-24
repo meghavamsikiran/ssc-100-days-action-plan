@@ -2857,6 +2857,10 @@ function handleSaveTest() {
     showToast("Nothing to save — enter a date and marks (or AB) first.", "info");
     return;
   }
+  if (dateDisplayVal !== "" && !hasMarksInScope) {
+    showToast("Enter at least one student's marks (or AB) before saving.", "error");
+    return;
+  }
 
   const nextTest = { date: draftDate, marks: cleanedMarks };
   if (activeSection !== "all") {
