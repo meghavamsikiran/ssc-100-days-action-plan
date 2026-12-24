@@ -19,6 +19,10 @@
         </div>
       </div>
       <div class="header-actions">
+        <div class="header-year-wrap">
+          <label for="headerYearSelect" class="sr-only">Academic Year</label>
+          <select id="headerYearSelect" class="scope-select header-year-select" aria-label="Active Academic Year"></select>
+        </div>
         <button class="btn btn-secondary" id="btnExportJson" title="Export all data to save or share">
           <span>Export Data</span>
         </button>
@@ -178,6 +182,8 @@
           </div>
         </div>
         <div class="excel-banner">
+          <span><strong>Year:</strong> <span data-school="year"></span></span>
+          <span><strong>Section:</strong> <span data-school="section"></span></span>
           <span><strong>School:</strong> <span data-school="name"></span></span>
           <span><strong>UDISE:</strong> <span data-school="udise"></span></span>
           <span><strong>Strength:</strong> <span data-school="strength"></span></span>
@@ -218,6 +224,13 @@
             <select id="sheet2SectionFilter" class="scope-select" aria-label="Filter Sheet 2 by Section"></select>
             <button class="btn btn-sm btn-primary" id="btnDownloadExcelS2">Download .xlsx</button>
           </div>
+        </div>
+        <div class="excel-banner">
+          <span><strong>Year:</strong> <span data-school="year"></span></span>
+          <span><strong>Section:</strong> <span data-school="section"></span></span>
+          <span><strong>School:</strong> <span data-school="name"></span></span>
+          <span><strong>UDISE:</strong> <span data-school="udise"></span></span>
+          <span><strong>Strength:</strong> <span data-school="strength"></span></span>
         </div>
         <div class="table-wrap">
           <table class="excel-table">
