@@ -2046,9 +2046,9 @@ function renderSettingsTab() {
       const yearOptions = years.map((y) => `<option value="${escapeHtml(y)}" ${y === store.activeYear ? "selected" : ""}>${escapeHtml(y)}</option>`).join("");
       div.className = "roster-item is-editing";
       div.innerHTML = `
-        <input type="text" class="roster-edit-input" data-edit-name="${idx}" value="${escapeHtml(name)}" maxlength="80" aria-label="Edit name for student ${idx + 1}" />
-        <select class="roster-sec-select" data-edit-year="${idx}" aria-label="Edit academic year for ${escapeHtml(name)}">${yearOptions}</select>
-        <select class="roster-sec-select" data-edit-sec="${idx}" aria-label="Edit section for ${escapeHtml(name)}">${secOptions}</select>
+        <input type="text" id="roster-edit-name-${idx}" name="roster-edit-name-${idx}" class="roster-edit-input" data-edit-name="${idx}" value="${escapeHtml(name)}" maxlength="80" aria-label="Edit name for student ${idx + 1}" />
+        <select id="roster-edit-year-${idx}" name="roster-edit-year-${idx}" class="roster-sec-select" data-edit-year="${idx}" aria-label="Edit academic year for ${escapeHtml(name)}">${yearOptions}</select>
+        <select id="roster-edit-sec-${idx}" name="roster-edit-sec-${idx}" class="roster-sec-select" data-edit-sec="${idx}" aria-label="Edit section for ${escapeHtml(name)}">${secOptions}</select>
         <span class="roster-actions">
           <button type="button" class="btn btn-sm btn-secondary" data-edit-cancel="1">Cancel</button>
           <button type="button" class="btn btn-sm btn-primary" data-edit-save="${idx}">Save</button>
@@ -2058,7 +2058,7 @@ function renderSettingsTab() {
       div.innerHTML = `
         <span class="roster-name" title="${escapeHtml(name)}"><strong>${idx + 1}.</strong> ${escapeHtml(name)}</span>
         <span class="roster-actions">
-          <select class="roster-sec-select" data-sec-idx="${idx}" aria-label="Section for ${escapeHtml(name)}">${secOptions}</select>
+          <select id="roster-sec-${idx}" name="roster-sec-${idx}" class="roster-sec-select" data-sec-idx="${idx}" aria-label="Section for ${escapeHtml(name)}">${secOptions}</select>
           <button type="button" class="edit-btn" title="Edit student name or section" aria-label="Edit ${escapeHtml(name)}" data-ed="${idx}">Edit</button>
           <button type="button" class="rm-btn" title="Remove student" aria-label="Remove ${escapeHtml(name)}" data-rm="${idx}">&times;</button>
         </span>`;
@@ -2626,7 +2626,7 @@ const navTabsEl = document.querySelector(".nav-tabs");
 const navTabsWrapEl = document.querySelector(".nav-tabs-wrap");
 if (navTabsEl && navTabsWrapEl) {
   const updateTabFade = () => {
-    const atEnd = navTabsEl.scrollLeft + navTabsEl.clientWidth >= navTabsEl.scrollWidth - 2;
+    const atEnd = navTabsEl.scrollLeft + navTabsEl.clientWidth >= navTabsEl.scrollWidth - 12;
     navTabsWrapEl.classList.toggle("at-end", atEnd);
   };
   navTabsEl.addEventListener("scroll", updateTabFade);
@@ -3178,6 +3178,7 @@ document.getElementById("btnAddHoliday").addEventListener("click", () => {
     if (!confirm(`Holiday date ${formatDateDMY(iso)} is outside Academic Year ${state.academicYear}. Add it anyway?`)) return;
   }
   const formattedLabel = label.startsWith("—") ? label : `— ${label.toUpperCase()} —`;
+  let replaced = false;
   const existingOnDate = state.holidays.findIndex((h) => h.date === iso);
   if (existingOnDate !== -1) {
     const existing = state.holidays[existingOnDate];
@@ -3188,6 +3189,7 @@ document.getElementById("btnAddHoliday").addEventListener("click", () => {
       return;
     }
     state.holidays[existingOnDate] = { date: iso, label: formattedLabel };
+    replaced = true;
   } else {
     state.holidays.push({ date: iso, label: formattedLabel });
   }
@@ -3196,7 +3198,7 @@ document.getElementById("btnAddHoliday").addEventListener("click", () => {
   document.getElementById("newHolidayLabel").value = "";
   saveState();
   renderHolidaysConfig();
-  showToast("Holiday added.", "success");
+  showToast(replaced ? "Holiday updated." : "Holiday added.", "success");
 });
 
 document.getElementById("btnGenWeekends").addEventListener("click", () => {
