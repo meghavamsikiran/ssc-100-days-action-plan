@@ -800,8 +800,6 @@ function updateDynamicLabels() {
   document.getElementById("s2ColRising").innerHTML = `Avg Rising<br>Stars (${c.risingMin}–${c.risingMax})`;
   document.getElementById("s2ColShining").innerHTML = `Avg Shining<br>Stars (${c.shiningMin}–${maxM})`;
 
-  const shareSubjBtn = document.getElementById("btnShareSubject");
-  if (shareSubjBtn) shareSubjBtn.textContent = `Export Subject (${state.academicYear})`;
   const syncBadge = document.getElementById("syncActiveYearBadge");
   if (syncBadge) syncBadge.textContent = `Active Year: ${state.academicYear}`;
 }
@@ -2384,7 +2382,7 @@ function confirmExportIfDirty() {
   return confirm("You have unsaved changes on Marks Entry. Export the last saved data instead?");
 }
 
-document.getElementById("btnExportAll").addEventListener("click", () => {
+document.getElementById("btnExportAll")?.addEventListener("click", () => {
   if (!confirmExportIfDirty()) return;
   const chosen = document.getElementById("exportYearSelect")?.value || store.activeYear;
   if (chosen === "__ALL__") {
@@ -2398,7 +2396,7 @@ document.getElementById("btnExportAll").addEventListener("click", () => {
   }
 });
 
-document.getElementById("btnShareSubject").addEventListener("click", () => {
+document.getElementById("btnShareSubject")?.addEventListener("click", () => {
   if (!confirmExportIfDirty()) return;
   const payload = {
     type: "subject", version: 3, academicYear: state.academicYear,
@@ -2409,7 +2407,7 @@ document.getElementById("btnShareSubject").addEventListener("click", () => {
   showToast(`${activeSubject} exported! Send it on WhatsApp to import.`, "success");
 });
 
-document.getElementById("btnImportMerge").addEventListener("click", () => {
+document.getElementById("btnImportMerge")?.addEventListener("click", () => {
   const fileInput = document.getElementById("importFileInput");
   const file = fileInput.files?.[0];
   if (!file) {
