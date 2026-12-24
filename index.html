@@ -278,8 +278,28 @@
 
     <!-- TAB 5: SETTINGS & SYNC -->
     <section id="tab-settings" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-settings">
-      <div class="inline-alert inline-alert-info" style="margin-bottom:14px;">
-        Data is currently saved locally in this browser. Use <strong>Export Data</strong> regularly to keep a backup copy, and use <strong>Export Subject</strong> / <strong>Import</strong> to combine subjects from different teachers.
+      <div class="panel-card">
+        <div class="card-header" style="margin-bottom:6px;">
+          <div>
+            <h2>Google Sheets Cloud Sync (Free)</h2>
+            <p class="muted">Connect one free Google Sheet so marks entered at school appear automatically on any teacher's phone or laptop at home.</p>
+          </div>
+          <span class="badge badge-empty" id="cloudSyncBadge">Not Connected</span>
+        </div>
+        <div class="form-stack">
+          <label>Google Apps Script Web App URL
+            <input type="text" id="cloudSyncUrlInput" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+          </label>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary" id="btnCloudSaveUrl">Save &amp; Connect</button>
+            <button type="button" class="btn btn-secondary" id="btnCloudPull">Pull from Sheet</button>
+            <button type="button" class="btn btn-secondary" id="btnCloudPush">Push to Sheet</button>
+            <button type="button" class="btn btn-danger-ghost" id="btnCloudDisconnect">Disconnect</button>
+          </div>
+          <div id="cloudSyncStatus" class="inline-alert inline-alert-info">
+            Data is currently saved locally in this browser. Connect a Google Sheet above to sync across all devices automatically.
+          </div>
+        </div>
       </div>
       <div class="two-col">
         <div class="panel-card">
