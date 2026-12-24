@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>100 Days Action Plan — Slip Test Tracker</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-family='Arial,sans-serif' font-size='26' font-weight='800' fill='%23ffffff'%3E100%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
   <!-- ExcelJS for richly formatted .xlsx export with real Excel formulas -->
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" defer></script>
@@ -137,16 +138,16 @@
             <select id="gradeScopeFilter" class="scope-select" aria-label="Filter grades by Slip Test">
               <option value="all">Overall (All STs)</option>
             </select>
-            <button class="btn btn-sm btn-secondary" id="btnToggleCriteria">Show Grade Rules</button>
+            <button class="btn btn-sm btn-secondary" id="btnToggleCriteria" aria-expanded="false" aria-controls="criteriaBox">Show Grade Rules</button>
           </div>
         </div>
 
-        <div id="gradesScopeBanner" class="inline-alert inline-alert-info hidden"></div>
+        <div id="gradesScopeBanner" class="inline-alert inline-alert-info hidden" role="status" aria-live="polite"></div>
 
         <div id="criteriaBox" class="criteria-box hidden">
           <table class="criteria-table">
             <thead>
-              <tr><th>Category</th><th>Grade</th><th>Criteria (Based on Lowest Subject %)</th></tr>
+              <tr><th>Category</th><th>Grade</th><th>Criteria (Failed Subject Count / Lowest Subject %)</th></tr>
             </thead>
             <tbody>
               <tr><td><strong>Shining Stars</strong></td><td><span class="badge badge-a">A</span></td><td>All subjects 80% or above</td></tr>
@@ -265,8 +266,8 @@
           </table>
         </div>
         <div class="notes-box">
-          <h3>Key Highlights &amp; Action Focus</h3>
-          <textarea id="schoolNotesInput" rows="4" placeholder="• Strongest Subject: &#10;• Subject Needing Immediate Focus (High Blooming Stars): &#10;• Action Plan for Next Slip Test: "></textarea>
+          <h3><label for="schoolNotesInput">Key Highlights &amp; Action Focus</label></h3>
+          <textarea id="schoolNotesInput" rows="4" aria-label="Key Highlights and Action Focus notes" placeholder="• Strongest Subject: &#10;• Subject Needing Immediate Focus (High Blooming Stars): &#10;• Action Plan for Next Slip Test: "></textarea>
         </div>
       </div>
     </section>
@@ -284,7 +285,7 @@
             <button type="button" class="btn btn-sm btn-secondary" id="btnCloudPull">Refresh Data</button>
           </div>
         </div>
-        <div id="cloudSyncStatus" class="inline-alert inline-alert-info">
+        <div id="cloudSyncStatus" class="inline-alert inline-alert-info" role="status" aria-live="polite">
           Checking cloud backup status...
         </div>
         <details style="margin-top:8px;">
@@ -305,25 +306,27 @@
           <h2>School &amp; Academic Year</h2>
           <p class="muted">Switch years anytime without losing past records. Appears at the top of both Excel sheets.</p>
           <div class="form-stack">
-            <label>Active Academic Year
+            <div class="field-group">
+              <span class="field-label">Active Academic Year</span>
               <div class="btn-row" style="width:100%;">
-                <select id="yearSwitcher" style="flex:1; min-width:110px;"></select>
+                <select id="yearSwitcher" aria-label="Active Academic Year" style="flex:1; min-width:110px;"></select>
                 <button type="button" class="btn btn-sm btn-secondary" id="btnRenameYear" title="Rename active academic year">Rename</button>
                 <button type="button" class="btn btn-sm btn-danger-ghost" id="btnDeleteYear" title="Delete active academic year">Delete</button>
                 <button type="button" class="btn btn-sm btn-primary" id="btnNewYear">+ New Year</button>
               </div>
-            </label>
-            <label>Saved School Profile (Switch if transferred)
+            </div>
+            <div class="field-group">
+              <span class="field-label">Saved School Profile (Switch if transferred)</span>
               <div class="btn-row" style="width:100%;">
-                <select id="schoolProfileSelect" style="flex:1; min-width:130px;"></select>
+                <select id="schoolProfileSelect" aria-label="Saved School Profile" style="flex:1; min-width:130px;"></select>
                 <button type="button" class="btn btn-sm btn-secondary" id="btnAddSchool">+ Add School</button>
                 <button type="button" class="btn btn-sm btn-danger-ghost" id="btnDeleteSchool">Delete</button>
               </div>
-            </label>
+            </div>
             <label>School Name <input type="text" id="settingSchoolName" maxlength="100" /></label>
-            <label>UDISE Number <input type="text" id="settingUdise" maxlength="30" /></label>
+            <label>UDISE Number <input type="text" id="settingUdise" maxlength="11" inputmode="numeric" placeholder="11-digit UDISE code" /></label>
             <div class="two-col-tight">
-              <label>Max Marks per ST <input type="number" id="settingMaxMarks" min="5" max="100" /></label>
+              <label>Max Marks per ST <input type="number" id="settingMaxMarks" min="5" max="100" step="1" /></label>
               <label>Total Strength (auto) <input type="number" id="settingStrength" readonly /></label>
             </div>
             <button class="btn btn-primary" id="btnSaveSchool">Save Settings</button>
@@ -337,9 +340,9 @@
             <p class="muted">Increase or decrease max Slip Tests per subject anytime, or add new subjects for future academic years.</p>
           </div>
           <div class="btn-row">
-            <input type="text" id="newSubjectName" placeholder="Subject name..." class="inline-input" maxlength="40" />
-            <input type="text" id="newSubjectShort" placeholder="Code (e.g. SAN)" class="short-input" maxlength="5" />
-            <input type="number" id="newSubjectMaxST" value="6" min="1" max="25" class="short-input" aria-label="Max Slip Tests" />
+            <input type="text" id="newSubjectName" placeholder="Subject name..." aria-label="New subject name" class="inline-input" maxlength="40" />
+            <input type="text" id="newSubjectShort" placeholder="Code (e.g. SAN)" aria-label="New subject short code" class="short-input" maxlength="5" />
+            <input type="number" id="newSubjectMaxST" value="6" min="1" max="25" step="1" class="short-input" aria-label="Max Slip Tests" />
             <button class="btn btn-sm btn-primary" id="btnAddSubject">Add Subject</button>
           </div>
         </div>
@@ -367,23 +370,23 @@
           </div>
           <div class="btn-row">
             <div class="date-input-wrap compact-date-wrap">
-              <input type="text" id="newHolidayDate" placeholder="DD-MM-YYYY" maxlength="10" inputmode="numeric" autocomplete="off" />
+              <input type="text" id="newHolidayDate" placeholder="DD-MM-YYYY" aria-label="Holiday date (DD-MM-YYYY)" maxlength="10" inputmode="numeric" autocomplete="off" />
               <button type="button" class="date-cal-btn" data-picker-target="newHolidayDatePicker" title="Pick holiday date" aria-label="Pick holiday date">📅</button>
               <input type="date" id="newHolidayDatePicker" class="hidden-date-picker" data-display-target="newHolidayDate" tabindex="-1" aria-hidden="true" />
             </div>
-            <input type="text" id="newHolidayLabel" placeholder="Holiday name..." class="inline-input" maxlength="60" />
+            <input type="text" id="newHolidayLabel" placeholder="Holiday name..." aria-label="Holiday name" class="inline-input" maxlength="60" />
             <button class="btn btn-sm btn-primary" id="btnAddHoliday">Add</button>
           </div>
         </div>
         <div class="holiday-gen-bar">
           <span class="muted">Auto-fill weekends (Sundays &amp; 2nd Saturdays):</span>
           <div class="date-input-wrap compact-date-wrap">
-            <input type="text" id="genStartDate" placeholder="Start DD-MM-YYYY" maxlength="10" inputmode="numeric" autocomplete="off" />
+            <input type="text" id="genStartDate" placeholder="Start DD-MM-YYYY" aria-label="Weekend range start date (DD-MM-YYYY)" maxlength="10" inputmode="numeric" autocomplete="off" />
             <button type="button" class="date-cal-btn" data-picker-target="genStartDatePicker" title="Pick start date" aria-label="Pick start date">📅</button>
             <input type="date" id="genStartDatePicker" class="hidden-date-picker" data-display-target="genStartDate" tabindex="-1" aria-hidden="true" />
           </div>
           <div class="date-input-wrap compact-date-wrap">
-            <input type="text" id="genEndDate" placeholder="End DD-MM-YYYY" maxlength="10" inputmode="numeric" autocomplete="off" />
+            <input type="text" id="genEndDate" placeholder="End DD-MM-YYYY" aria-label="Weekend range end date (DD-MM-YYYY)" maxlength="10" inputmode="numeric" autocomplete="off" />
             <button type="button" class="date-cal-btn" data-picker-target="genEndDatePicker" title="Pick end date" aria-label="Pick end date">📅</button>
             <input type="date" id="genEndDatePicker" class="hidden-date-picker" data-display-target="genEndDate" tabindex="-1" aria-hidden="true" />
           </div>
@@ -414,7 +417,7 @@
           </div>
           <div class="btn-row">
             <select id="rosterSectionFilter" class="scope-select" aria-label="Filter roster by section"></select>
-            <input type="text" id="newStudentName" placeholder="Add student name..." class="inline-input" maxlength="80" />
+            <input type="text" id="newStudentName" placeholder="Add student name..." aria-label="New student name" class="inline-input" maxlength="80" />
             <select id="newStudentYear" class="short-input" aria-label="Academic year for new student"></select>
             <select id="newStudentSection" class="short-input" aria-label="Section for new student"></select>
             <button class="btn btn-sm btn-primary" id="btnAddStudent">Add</button>

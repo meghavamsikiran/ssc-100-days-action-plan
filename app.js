@@ -2,7 +2,38 @@
 const STORE_KEY = "ssc_action_plan_store_v3";
 const LEGACY_STORAGE_KEY = "ssc2027_action_plan_v1";
 const CLOUD_URL_KEY = "ssc_gsheet_webapp_url_v1";
+const ACTIVE_YEAR_KEY = "ssc_active_year_v1";
+const LAST_SYNCED_AT_KEY = "ssc_last_synced_at_v1";
+const HAS_UNSYNCED_KEY = "ssc_has_unsynced_v1";
 const DEFAULT_CLOUD_URL = "https://script.google.com/macros/s/AKfycbwYbXr61C-HNMVU3iNCmNnWW26eJAyUh91Cxht0CKgqe5Y31KXgrEQ8qTFwG4Aom6Vq2Q/exec";
+const RESERVED_OBJECT_KEYS = new Set([
+  "__PROTO__", "CONSTRUCTOR", "PROTOTYPE", "TOSTRING", "VALUEOF",
+  "HASOWNPROPERTY", "ISPROTOTYPEOF", "PROPERTYISENUMERABLE", "TOLOCALESTRING"
+]);
+
+let storageWarningShown = false;
+function safeStorageGet(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function safeStorageSet(key, val) {
+  try {
+    localStorage.setItem(key, val);
+    return true;
+  } catch (err) {
+    if (!storageWarningShown) {
+      storageWarningShown = true;
+      setTimeout(() => {
+        if (typeof showToast === "function") {
+          showToast("Browser storage is full or blocked — changes may not persist locally.", "error");
+        }
+      }, 0);
+    }
+    return false;
+  }
+}
+function safeStorageRemove(key) {
+  try { localStorage.removeItem(key); } catch { /* ignore */ }
+}
 
 const DEFAULT_SUBJECTS = [
   { key: "TELUGU", name: "TELUGU", short: "TEL", maxST: 9 },
@@ -79,17 +110,54 @@ function getMaxMarks() {
 }
 
 // Dynamic cutoffs scaled from maxMarks: for 20 marks -> Blooming 0-9, Rising 10-16, Shining 17-20
-function getMarkCutoffs() {
-  const maxM = getMaxMarks();
-  if (maxM === 20) return { bloomingMax: 9, risingMin: 10, risingMax: 16, shiningMin: 17 };
-  const bloomingMax = Math.floor(maxM * 0.45);
-  const risingMax = Math.floor(maxM * 0.8);
+function getMarkCutoffsFor(maxM) {
+  const m = Math.max(5, Math.min(100, Math.round(Number(maxM) || 20)));
+  if (m === 20) return { bloomingMax: 9, risingMin: 10, risingMax: 16, shiningMin: 17 };
+  const bloomingMax = Math.floor(m * 0.45);
+  const risingMax = Math.floor(m * 0.8);
   return {
     bloomingMax,
     risingMin: bloomingMax + 1,
     risingMax,
     shiningMin: risingMax + 1
   };
+}
+
+function getMarkCutoffs() {
+  return getMarkCutoffsFor(getMaxMarks());
+}
+
+function getTestMaxMarks(test) {
+  if (test && test.maxMarks !== undefined && test.maxMarks !== null && test.maxMarks !== "") {
+    const n = Math.round(Number(test.maxMarks));
+    if (!Number.isNaN(n) && n >= 5 && n <= 100) return n;
+  }
+  return getMaxMarks();
+}
+
+function getTestDate(test, secFilter = "all") {
+  if (!test || typeof test !== "object") return "";
+  const sd = test.sectionDates && typeof test.sectionDates === "object" ? test.sectionDates : null;
+  if (secFilter !== "all") {
+    if (sd && Object.prototype.hasOwnProperty.call(sd, secFilter)) {
+      return isValidISODate(sd[secFilter]) ? sd[secFilter] : "";
+    }
+    return isValidISODate(test.date) ? test.date : "";
+  }
+  if (sd) {
+    for (const sec of getSections()) {
+      if (Object.prototype.hasOwnProperty.call(sd, sec) && isValidISODate(sd[sec])) return sd[sec];
+    }
+    for (const k of Object.keys(sd)) {
+      if (isValidISODate(sd[k])) return sd[k];
+    }
+    return "";
+  }
+  return isValidISODate(test.date) ? test.date : "";
+}
+
+function syncLegacyTestDate(test) {
+  test.date = getTestDate(test, "all");
 }
 
 function getMaxPlannedSTOfAnySubject() {
@@ -101,11 +169,13 @@ function getTotalPlannedST() {
 }
 
 function getHighlightThresholds(strength) {
-  const s = Math.max(1, Number(strength) || 19);
+  const n = Number(strength);
+  if (!Number.isFinite(n) || n <= 0) return { absent: 0, blooming: 0, shining: 0 };
+  const s = Math.floor(n);
   return {
-    absent: Math.max(3, Math.ceil(s * 0.15)),
-    blooming: Math.max(5, Math.ceil(s * 0.25)),
-    shining: Math.max(10, Math.ceil(s * 0.5))
+    absent: Math.min(s, Math.max(s >= 10 ? 3 : 1, Math.ceil(s * 0.15))),
+    blooming: Math.min(s, Math.max(s >= 10 ? 5 : 1, Math.ceil(s * 0.25))),
+    shining: Math.min(s, Math.max(s >= 10 ? 10 : 1, Math.ceil(s * 0.5)))
   };
 }
 
@@ -122,6 +192,13 @@ function formatAvg(val) {
 function formatPct(pct) {
   if (pct === null || pct === undefined || Number.isNaN(pct)) return "—";
   const rounded = Math.round(pct * 10) / 10;
+  // Never round up onto a grade boundary (35/45/60/80) when strictly below it
+  for (const th of [35, 45, 60, 80]) {
+    if (pct < th && rounded >= th) {
+      const two = Math.floor(pct * 100) / 100;
+      return `${two.toFixed(2)}%`;
+    }
+  }
   return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
 }
 
@@ -185,7 +262,7 @@ function normalizeSubjects(rawSubjects) {
     const name = String(s.name || s.key || "").trim().toUpperCase();
     if (!name) return;
     const key = String(s.key || name).trim().toUpperCase();
-    if (seen.has(key)) return;
+    if (RESERVED_OBJECT_KEYS.has(key) || seen.has(key)) return;
     seen.add(key);
     const short = String(s.short || name.replace(/[^A-Z0-9]/g, "").slice(0, 3) || "SUB").trim().toUpperCase().slice(0, 5);
     const maxST = Math.max(1, Math.min(25, Math.round(Number(s.maxST) || 6)));
@@ -201,7 +278,7 @@ function normalizeHolidays(rawHolidays) {
     .filter((h) => h && isValidISODate(h.date) && typeof h.label === "string" && h.label.trim())
     .map((h) => ({ date: h.date, label: h.label.trim() }))
     .filter((h) => {
-      const k = `${h.date}|${h.label}`;
+      const k = `${h.date}|${h.label.toLowerCase()}`;
       if (seen.has(k)) return false;
       seen.add(k);
       return true;
@@ -268,10 +345,14 @@ function normalizeYearData(parsed, fallbackYear = "2026-27") {
   const academicYear = typeof parsed.academicYear === "string" && parsed.academicYear.trim()
     ? parsed.academicYear.trim()
     : fallbackYear;
-  const students = Array.isArray(parsed.students)
-    ? parsed.students.map((n) => String(n ?? "").trim()).filter(Boolean)
-    : [];
-  const finalStudents = students.length > 0 ? students : [...DEFAULT_STUDENTS];
+  // Preserve student indices when encountering blank names instead of shifting marks/sections;
+  // only fall back to DEFAULT_STUDENTS when students is missing/non-array (not explicitly []).
+  const finalStudents = Array.isArray(parsed.students)
+    ? parsed.students.map((n, idx) => {
+        const cleaned = String(n ?? "").trim().replace(/\s+/g, " ");
+        return cleaned || `Student ${idx + 1}`;
+      })
+    : [...DEFAULT_STUDENTS];
   const studentSections = normalizeStudentSections(parsed.studentSections, finalStudents.length, sections);
   const tests = createEmptyTests(subjects);
   if (parsed.tests && typeof parsed.tests === "object") {
@@ -281,10 +362,24 @@ function normalizeYearData(parsed, fallbackYear = "2026-27") {
       for (let i = 1; i <= s.maxST; i++) {
         const t = srcSubj[i] || srcSubj[String(i)];
         if (t && typeof t === "object") {
-          tests[s.key][i] = {
+          const normalizedTest = {
             date: isValidISODate(t.date) ? t.date : "",
             marks: t.marks && typeof t.marks === "object" ? { ...t.marks } : {}
           };
+          if (t.sectionDates && typeof t.sectionDates === "object") {
+            const sectionDates = {};
+            Object.keys(t.sectionDates).forEach((sec) => {
+              if (sections.includes(sec)) {
+                sectionDates[sec] = isValidISODate(t.sectionDates[sec]) ? t.sectionDates[sec] : "";
+              }
+            });
+            if (Object.keys(sectionDates).length > 0) normalizedTest.sectionDates = sectionDates;
+          }
+          if (t.maxMarks !== undefined && t.maxMarks !== null && t.maxMarks !== "") {
+            const tm = Math.round(Number(t.maxMarks));
+            if (!Number.isNaN(tm) && tm >= 5 && tm <= 100) normalizedTest.maxMarks = tm;
+          }
+          tests[s.key][i] = normalizedTest;
         }
       }
     });
@@ -333,9 +428,12 @@ function createDefaultYear2026() {
   };
 }
 
+let storeCorruptionWarning = false;
+
 function loadStore() {
+  let rawV3 = null;
   try {
-    const rawV3 = localStorage.getItem(STORE_KEY);
+    rawV3 = safeStorageGet(STORE_KEY);
     if (rawV3) {
       const parsed = JSON.parse(rawV3);
       if (parsed && parsed.years && typeof parsed.years === "object") {
@@ -343,20 +441,23 @@ function loadStore() {
         if (yearKeys.length > 0) {
           const years = {};
           yearKeys.forEach((yk) => { years[yk] = normalizeYearData(parsed.years[yk], yk); });
-          const activeYear = years[parsed.activeYear] ? parsed.activeYear : yearKeys[0];
+          const savedActive = safeStorageGet(ACTIVE_YEAR_KEY);
+          const activeYear = years[savedActive] ? savedActive : (years[parsed.activeYear] ? parsed.activeYear : yearKeys[0]);
           const schools = Array.isArray(parsed.schools) && parsed.schools.length > 0 ? parsed.schools : undefined;
           return schools ? { version: 3, activeYear, schools, years } : { version: 3, activeYear, years };
         }
       }
+      storeCorruptionWarning = true;
+      safeStorageSet(`${STORE_KEY}_corrupt_backup`, rawV3);
     }
 
     // Seamless migration from v1/v2 localStorage
-    const rawLegacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+    const rawLegacy = safeStorageGet(LEGACY_STORAGE_KEY);
     if (rawLegacy) {
       const legacy = JSON.parse(rawLegacy);
       if (legacy && typeof legacy === "object") {
         const migrated = normalizeYearData(legacy, "2026-27");
-        if (!localStorage.getItem("ssc2027_cleared_default_dates_v1")) {
+        if (!safeStorageGet("ssc2027_cleared_default_dates_v1")) {
           migrated.subjects.forEach((s) => {
             for (let i = 1; i <= s.maxST; i++) {
               const t = migrated.tests[s.key]?.[i];
@@ -367,14 +468,19 @@ function loadStore() {
           });
         }
         const s = { version: 3, activeYear: "2026-27", years: { "2026-27": migrated } };
-        localStorage.setItem(STORE_KEY, JSON.stringify(s));
+        safeStorageSet(STORE_KEY, JSON.stringify(s));
         return s;
       }
     }
-  } catch { /* fall through to default */ }
+  } catch {
+    if (rawV3) {
+      storeCorruptionWarning = true;
+      safeStorageSet(`${STORE_KEY}_corrupt_backup`, rawV3);
+    }
+  }
 
   const initial = { version: 3, activeYear: "2026-27", years: { "2026-27": createDefaultYear2026() } };
-  localStorage.setItem(STORE_KEY, JSON.stringify(initial));
+  safeStorageSet(STORE_KEY, JSON.stringify(initial));
   return initial;
 }
 
@@ -400,14 +506,31 @@ function filterIndicesBySearch(indices, query) {
 let isEditing = false;
 let isDirty = false;
 let draftDate = "";
+let draftDateText = "";
 let draftMarks = {};
 let draftErrors = {};
 let draftDateError = "";
 
 let cloudPushTimer = null;
+let cloudPushInFlight = false;
+let cloudPushQueued = false;
+let lastSyncedUpdatedAt = safeStorageGet(LAST_SYNCED_AT_KEY) || "";
+let hasLocalUnsyncedChanges = safeStorageGet(HAS_UNSYNCED_KEY) === "1";
+
+function setLastSyncedUpdatedAt(val) {
+  lastSyncedUpdatedAt = String(val || "");
+  if (lastSyncedUpdatedAt) safeStorageSet(LAST_SYNCED_AT_KEY, lastSyncedUpdatedAt);
+  else safeStorageRemove(LAST_SYNCED_KEY);
+}
+
+function setHasLocalUnsyncedChanges(flag) {
+  hasLocalUnsyncedChanges = Boolean(flag);
+  if (hasLocalUnsyncedChanges) safeStorageSet(HAS_UNSYNCED_KEY, "1");
+  else safeStorageRemove(HAS_UNSYNCED_KEY);
+}
 
 function getCloudUrl() {
-  const saved = localStorage.getItem(CLOUD_URL_KEY);
+  const saved = safeStorageGet(CLOUD_URL_KEY);
   if (saved === "__DISCONNECTED__") return "";
   return (saved || DEFAULT_CLOUD_URL || "").trim();
 }
@@ -429,10 +552,62 @@ function isValidCloudUrl(url) {
   return /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec(\?.*)?$/.test(String(url || "").trim());
 }
 
-async function pushToCloud(silent = true) {
+function buildNormalizedYearsMap(rawYears) {
+  const out = {};
+  if (!rawYears || typeof rawYears !== "object") return out;
+  Object.keys(rawYears).forEach((yk) => {
+    out[yk] = normalizeYearData(rawYears[yk], yk);
+  });
+  return out;
+}
+
+function getComparableStoreSnapshot(s) {
+  const years = {};
+  Object.keys(s?.years || {}).sort().forEach((yk) => {
+    years[yk] = s.years[yk];
+  });
+  const schools = Array.isArray(s?.schools) ? s.schools : [];
+  return JSON.stringify({ schools, years });
+}
+
+async function fetchCloudSnapshot(url) {
+  const res = await fetch(`${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`);
+  const json = await res.json();
+  if (!json || !json.ok) throw new Error(json?.error || "Failed to load");
+  return json;
+}
+
+async function pushToCloud(silent = true, force = false) {
   const url = getCloudUrl();
   if (!url) return false;
+  if (cloudPushInFlight) {
+    cloudPushQueued = true;
+    return false;
+  }
+  cloudPushInFlight = true;
   try {
+    // Detect edits made from another device before overwriting the shared sheet
+    if (lastSyncedUpdatedAt && !force) {
+      const remoteCheck = await fetchCloudSnapshot(url);
+      const remoteUpdatedAt = String(remoteCheck.updatedAt || "");
+      if (!remoteCheck.empty && remoteUpdatedAt && remoteUpdatedAt !== lastSyncedUpdatedAt) {
+        const remoteYears = buildNormalizedYearsMap(remoteCheck.store?.years);
+        const sameData = getComparableStoreSnapshot({ schools: remoteCheck.store?.schools, years: remoteYears }) === getComparableStoreSnapshot(store);
+        if (!sameData) {
+          if (silent) {
+            setCloudStatus("⚠ Conflict: another device updated the Google Sheet. Click 'Refresh Data' to load their latest changes or 'Push to Sheet' (under Advanced) to overwrite.", "error", "Conflict", "badge-blooming");
+            showToast("Sync paused: another device saved newer data.", "error");
+            return false;
+          }
+          const ok = confirm("Another device updated the Google Sheet since your last sync.\n\nClick OK to overwrite the sheet with your local data, or Cancel to load the latest from Google Sheet first.");
+          if (!ok) {
+            setCloudStatus("Push cancelled to protect newer changes on Google Sheet. Click 'Refresh Data' to load them.", "info", "Conflict", "badge-editing");
+            return false;
+          }
+        }
+      }
+    }
+
     setCloudStatus("Syncing changes to Google Sheet...", "info", "Syncing...", "badge-editing");
     const res = await fetch(url, {
       method: "POST",
@@ -441,6 +616,8 @@ async function pushToCloud(silent = true) {
     });
     const json = await res.json();
     if (!json || !json.ok) throw new Error(json?.error || "Sync failed");
+    if (json.updatedAt) setLastSyncedUpdatedAt(json.updatedAt);
+    setHasLocalUnsyncedChanges(false);
     const t = new Date().toLocaleTimeString();
     setCloudStatus(`✓ Connected & synced to Google Sheet at ${t}.`, "success", "Connected", "badge-saved");
     if (!silent) showToast("Pushed all data to Google Sheet!", "success");
@@ -449,50 +626,89 @@ async function pushToCloud(silent = true) {
     setCloudStatus(`✕ Could not push to Google Sheet: ${err.message || err}. Changes remain saved locally.`, "error", "Sync Error", "badge-blooming");
     if (!silent) showToast("Cloud push failed. Check Web App URL.", "error");
     return false;
+  } finally {
+    cloudPushInFlight = false;
+    if (cloudPushQueued) {
+      cloudPushQueued = false;
+      if (hasLocalUnsyncedChanges && getCloudUrl()) {
+        clearTimeout(cloudPushTimer);
+        cloudPushTimer = setTimeout(() => pushToCloud(true), 250);
+      }
+    }
   }
+}
+
+function applyIncomingCloudStore(json) {
+  const incomingYears = buildNormalizedYearsMap(json.store.years);
+  const yearKeys = Object.keys(incomingYears);
+  const localActiveYear = safeStorageGet(ACTIVE_YEAR_KEY) || store.activeYear;
+  const nextActive = incomingYears[localActiveYear]
+    ? localActiveYear
+    : (incomingYears[json.store.activeYear] ? json.store.activeYear : yearKeys[0]);
+  const incomingSchools = Array.isArray(json.store.schools)
+    ? json.store.schools.filter((sc) => sc && typeof sc.name === "string" && sc.name.trim())
+    : [];
+  store = {
+    version: 3,
+    activeYear: nextActive,
+    ...(incomingSchools.length > 0 ? { schools: incomingSchools } : {}),
+    years: incomingYears
+  };
+  state = store.years[store.activeYear];
+  safeStorageSet(ACTIVE_YEAR_KEY, store.activeYear);
+  safeStorageSet(STORE_KEY, JSON.stringify(store));
+  if (json.updatedAt) setLastSyncedUpdatedAt(json.updatedAt);
+  setHasLocalUnsyncedChanges(false);
+  ensureValidActiveSelection();
+  updateDynamicLabels();
+  rebuildSubjectSelect();
+  rebuildGradeScopeFilter();
+  loadDraftForCurrentST();
+  const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab || "entry";
+  if (activeTab === "entry") renderEntryTab();
+  if (activeTab === "grades") renderGradesTab();
+  if (activeTab === "sheet1") renderSheet1Tab();
+  if (activeTab === "sheet2") renderSheet2Tab();
+  if (activeTab === "settings") renderSettingsTab();
 }
 
 async function pullFromCloud(silent = false) {
   const url = getCloudUrl();
   if (!url) return false;
-  if (silent && isDirty) {
+  if (silent && (isDirty || editingStudentIdx !== null)) {
     setCloudStatus("Editing in progress — cloud refresh paused to protect unsaved changes.", "info", "Connected", "badge-b");
     return false;
   }
+  if (!silent && hasLocalUnsyncedChanges) {
+    if (!confirm("You have local changes not yet synced to Google Sheet. Replace them with data from Google Sheet?")) {
+      return false;
+    }
+  }
+  // Cancel any pending debounced push so it cannot overwrite the fresh pull
+  clearTimeout(cloudPushTimer);
+  cloudPushTimer = null;
   try {
     setCloudStatus("Loading latest data from Google Sheet...", "info", "Syncing...", "badge-editing");
-    const res = await fetch(`${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`);
-    const json = await res.json();
-    if (!json || !json.ok) throw new Error(json?.error || "Failed to load");
+    const json = await fetchCloudSnapshot(url);
     if (json.empty || !json.store || !json.store.years) {
       setCloudStatus("Connected to Google Sheet (sheet is empty). Click 'Push to Sheet' to upload your current data.", "info", "Connected", "badge-b");
       if (!silent) showToast("Google Sheet is empty. Click Push to Sheet to upload.", "info");
       return true;
     }
-    const incomingYears = {};
-    Object.keys(json.store.years).forEach((yk) => {
-      incomingYears[yk] = normalizeYearData(json.store.years[yk], yk);
-    });
-    const nextActive = incomingYears[json.store.activeYear] ? json.store.activeYear : Object.keys(incomingYears)[0];
-    store = {
-      version: 3,
-      activeYear: nextActive,
-      schools: Array.isArray(json.store.schools) ? json.store.schools : store.schools,
-      years: incomingYears
-    };
-    state = store.years[store.activeYear];
-    localStorage.setItem(STORE_KEY, JSON.stringify(store));
-    ensureValidActiveSelection();
-    updateDynamicLabels();
-    rebuildSubjectSelect();
-    rebuildGradeScopeFilter();
-    loadDraftForCurrentST();
-    const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab || "entry";
-    if (activeTab === "entry") renderEntryTab();
-    if (activeTab === "grades") renderGradesTab();
-    if (activeTab === "sheet1") renderSheet1Tab();
-    if (activeTab === "sheet2") renderSheet2Tab();
-    if (activeTab === "settings") renderSettingsTab();
+    if (silent && hasLocalUnsyncedChanges) {
+      const incomingYears = buildNormalizedYearsMap(json.store.years);
+      const sameData = getComparableStoreSnapshot({ schools: json.store.schools, years: incomingYears }) === getComparableStoreSnapshot(store);
+      if (sameData) {
+        if (json.updatedAt) setLastSyncedUpdatedAt(json.updatedAt);
+        setHasLocalUnsyncedChanges(false);
+        const t = new Date().toLocaleTimeString();
+        setCloudStatus(`✓ Synced with Google Sheet at ${t}.`, "success", "Connected", "badge-saved");
+        return true;
+      }
+      setCloudStatus("⚠ Local changes haven't synced to Google Sheet yet. Click 'Push to Sheet' (under Advanced) to upload or 'Refresh Data' to load the cloud copy.", "error", "Unsynced", "badge-editing");
+      return false;
+    }
+    applyIncomingCloudStore(json);
     const t = new Date().toLocaleTimeString();
     setCloudStatus(`✓ Synced from Google Sheet at ${t}.`, "success", "Connected", "badge-saved");
     if (!silent) showToast("Loaded latest data from Google Sheet!", "success");
@@ -506,16 +722,21 @@ async function pullFromCloud(silent = false) {
 
 function saveState() {
   store.years[store.activeYear] = state;
-  localStorage.setItem(STORE_KEY, JSON.stringify(store));
+  safeStorageSet(STORE_KEY, JSON.stringify(store));
   if (getCloudUrl()) {
+    setHasLocalUnsyncedChanges(true);
     clearTimeout(cloudPushTimer);
     cloudPushTimer = setTimeout(() => pushToCloud(true), 800);
   }
 }
 
 function getSavedTest(subjectKey, stNum) {
-  if (!state.tests[subjectKey]) state.tests[subjectKey] = {};
-  if (!state.tests[subjectKey][stNum]) state.tests[subjectKey][stNum] = { date: "", marks: {} };
+  if (!Object.prototype.hasOwnProperty.call(state.tests, subjectKey) || typeof state.tests[subjectKey] !== "object" || state.tests[subjectKey] === null) {
+    state.tests[subjectKey] = Object.create(null);
+  }
+  if (!Object.prototype.hasOwnProperty.call(state.tests[subjectKey], stNum) || !state.tests[subjectKey][stNum]) {
+    state.tests[subjectKey][stNum] = { date: "", marks: {} };
+  }
   return state.tests[subjectKey][stNum];
 }
 
@@ -535,7 +756,9 @@ function parseAcademicYearBounds(yearLabel) {
   const m = String(yearLabel || "").match(/^(\d{4})-(\d{2})$/);
   if (!m) return null;
   const startY = Number(m[1]);
-  const endY = Math.floor(startY / 100) * 100 + Number(m[2]);
+  const endShort = Number(m[2]);
+  const centuryBase = Math.floor(startY / 100) * 100;
+  const endY = endShort < (startY % 100) ? centuryBase + 100 + endShort : centuryBase + endShort;
   if (endY !== startY + 1) return null;
   return {
     startISO: `${startY}-04-01`,
@@ -597,13 +820,15 @@ function rebuildSectionFilters() {
 function loadDraftForCurrentST() {
   ensureValidActiveSelection();
   const saved = getSavedTest(activeSubject, activeST);
-  const stats = computeSTStats(activeSubject, activeST);
-  draftDate = saved.date || "";
+  const savedDate = getTestDate(saved, activeSection);
+  const stats = computeSTStats(activeSubject, activeST, activeSection);
+  draftDate = savedDate;
+  draftDateText = formatDateDMY(savedDate);
   draftMarks = cloneObj(saved.marks || {});
   draftErrors = {};
   draftDateError = "";
   isDirty = false;
-  isEditing = !(stats.hasActivity || Boolean(saved.date));
+  isEditing = !(stats.hasActivity || Boolean(savedDate));
 }
 
 function showToast(msg, type = "info") {
@@ -614,21 +839,16 @@ function showToast(msg, type = "info") {
   showToast._t = setTimeout(() => el.classList.add("hidden"), 3400);
 }
 
-function showImportStatus(msg, type = "info") {
-  const banner = document.getElementById("importStatusBanner");
-  if (!banner) return;
-  banner.textContent = msg;
-  banner.className = `inline-alert inline-alert-${type}`;
-}
-
 function validateRawMark(val, maxM = getMaxMarks()) {
   if (val === undefined || val === null) return { valid: true, type: "empty", normalized: "" };
   const s = String(val).trim();
   if (s === "") return { valid: true, type: "empty", normalized: "" };
   if (s.toUpperCase() === "AB") return { valid: true, type: "ab", normalized: "AB" };
-  if (/^-?\d+$/.test(s)) {
+  if (/^-\d+$/.test(s)) {
+    return { valid: false, error: "Marks cannot be less than 0." };
+  }
+  if (/^\d+$/.test(s)) {
     const num = Number(s);
-    if (num < 0) return { valid: false, error: "Marks cannot be less than 0." };
     if (num > maxM) return { valid: false, error: `Marks cannot be more than ${maxM}.` };
     return { valid: true, type: "num", value: num, normalized: String(num) };
   }
@@ -645,8 +865,8 @@ function parseMark(val, maxM = getMaxMarks()) {
   return { type: "num", value: v.value };
 }
 
-function getTestCategory(num) {
-  const c = getMarkCutoffs();
+function getTestCategory(num, maxM = getMaxMarks()) {
+  const c = getMarkCutoffsFor(maxM);
   if (num >= c.shiningMin) return { label: "Shining Stars", cls: "badge-shining" };
   if (num >= c.risingMin) return { label: "Rising Stars", cls: "badge-rising" };
   return { label: "Blooming Stars", cls: "badge-blooming" };
@@ -654,13 +874,14 @@ function getTestCategory(num) {
 
 function computeSTStats(subjectKey, stNum, secFilter = "all") {
   const test = getSavedTest(subjectKey, stNum);
+  const maxM = getTestMaxMarks(test);
   const indices = getFilteredStudentIndices(secFilter);
   const total = indices.length;
-  const c = getMarkCutoffs();
+  const c = getMarkCutoffsFor(maxM);
   let completed = 0, absent = 0, pending = 0, blooming = 0, rising = 0, shining = 0;
 
   indices.forEach((idx) => {
-    const p = parseMark(test.marks[idx]);
+    const p = parseMark(test.marks[idx], maxM);
     if (p.type === "ab") absent++;
     else if (p.type === "num") {
       completed++;
@@ -671,14 +892,13 @@ function computeSTStats(subjectKey, stNum, secFilter = "all") {
   });
 
   return {
-    subject: subjectKey, stNum, label: `ST-${stNum}`, date: test.date || "",
+    subject: subjectKey, stNum, label: `ST-${stNum}`, date: getTestDate(test, secFilter), maxMarks: maxM,
     total, completed, pending, absent, blooming, rising, shining,
     isConducted: completed > 0, hasActivity: completed > 0 || absent > 0
   };
 }
 
 function computeStudentGrades(studentIdx, scope = "all", useDraftForActive = false, subjectFilter = "all") {
-  const maxM = getMaxMarks();
   const allSubjs = getSubjects();
   const subjects = subjectFilter === "all" ? allSubjs : allSubjs.filter((s) => s.key === subjectFilter);
   const subjectPcts = {};
@@ -693,18 +913,21 @@ function computeStudentGrades(studentIdx, scope = "all", useDraftForActive = fal
     const readMark = (st) => (useDraftForActive && subj.key === activeSubject && st === activeST)
       ? draftMarks[studentIdx]
       : state.tests[subj.key]?.[st]?.marks?.[studentIdx];
+    const readMaxM = (st) => getTestMaxMarks(state.tests[subj.key]?.[st]);
 
     if (scope === "all") {
       for (let st = 1; st <= subj.maxST; st++) {
-        const p = parseMark(readMark(st), maxM);
-        if (p.type === "num") { obtained += p.value; maxPossible += maxM; stCount++; }
+        const stMaxM = readMaxM(st);
+        const p = parseMark(readMark(st), stMaxM);
+        if (p.type === "num") { obtained += p.value; maxPossible += stMaxM; stCount++; }
         else if (p.type === "ab") abCount++;
       }
     } else {
       const targetST = Number(scope);
       if (targetST <= subj.maxST) {
-        const p = parseMark(readMark(targetST), maxM);
-        if (p.type === "num") { obtained = p.value; maxPossible = maxM; stCount = 1; }
+        const stMaxM = readMaxM(targetST);
+        const p = parseMark(readMark(targetST), stMaxM);
+        if (p.type === "num") { obtained = p.value; maxPossible = stMaxM; stCount = 1; }
         else if (p.type === "ab") abCount = 1;
       }
     }
@@ -806,9 +1029,6 @@ function updateDynamicLabels() {
   document.getElementById("s2ColBlooming").innerHTML = `Avg Blooming<br>Stars (0–${c.bloomingMax})`;
   document.getElementById("s2ColRising").innerHTML = `Avg Rising<br>Stars (${c.risingMin}–${c.risingMax})`;
   document.getElementById("s2ColShining").innerHTML = `Avg Shining<br>Stars (${c.shiningMin}–${maxM})`;
-
-  const syncBadge = document.getElementById("syncActiveYearBadge");
-  if (syncBadge) syncBadge.textContent = `Active Year: ${state.academicYear}`;
 }
 
 function confirmDiscardIfDirty() {
@@ -837,7 +1057,8 @@ function rebuildGradeSubjectFilter() {
 
 function rebuildGradeScopeFilter() {
   const sel = document.getElementById("gradeScopeFilter");
-  const maxST = getMaxPlannedSTOfAnySubject();
+  const selectedSubj = gradeSubject === "all" ? null : getSubjects().find((s) => s.key === gradeSubject);
+  const maxST = selectedSubj ? selectedSubj.maxST : getMaxPlannedSTOfAnySubject();
   let html = `<option value="all">Overall (All STs)</option>`;
   for (let i = 1; i <= maxST; i++) {
     html += `<option value="${i}">ST-${i}</option>`;
@@ -849,13 +1070,16 @@ function rebuildGradeScopeFilter() {
 
 // ---------- Tab 1: Marks Entry ----------
 function computeDraftStats(secFilter = activeSection) {
+  const test = getSavedTest(activeSubject, activeST);
+  const maxM = getTestMaxMarks(test);
   const indices = getFilteredStudentIndices(secFilter);
   const total = indices.length;
-  const c = getMarkCutoffs();
-  let completed = 0, absent = 0, pending = 0, blooming = 0, rising = 0, shining = 0;
+  const c = getMarkCutoffsFor(maxM);
+  let completed = 0, absent = 0, pending = 0, invalid = 0, blooming = 0, rising = 0, shining = 0;
   indices.forEach((idx) => {
-    const v = validateRawMark(draftMarks[idx]);
-    if (!v.valid || v.type === "empty") pending++;
+    const v = validateRawMark(draftMarks[idx], maxM);
+    if (!v.valid) invalid++;
+    else if (v.type === "empty") pending++;
     else if (v.type === "ab") absent++;
     else {
       completed++;
@@ -864,18 +1088,22 @@ function computeDraftStats(secFilter = activeSection) {
       else shining++;
     }
   });
-  return { total, completed, pending, absent, blooming, rising, shining, isConducted: completed > 0, hasActivity: completed > 0 || absent > 0 };
+  return { maxMarks: maxM, total, completed, pending, invalid, absent, blooming, rising, shining, isConducted: completed > 0, hasActivity: completed > 0 || absent > 0 };
 }
 
 function renderStatsGrid(stats) {
   const th = getHighlightThresholds(stats.total);
-  const c = getMarkCutoffs();
-  const maxM = getMaxMarks();
+  const maxM = stats.maxMarks || getMaxMarks();
+  const c = getMarkCutoffsFor(maxM);
+  const invalidCard = stats.invalid > 0
+    ? `<div class="stat-box red"><div class="label">Invalid</div><div class="val">${stats.invalid}</div></div>`
+    : "";
   document.getElementById("entryStatsGrid").innerHTML = `
     <div class="stat-box"><div class="label">Total Students</div><div class="val">${stats.total}</div></div>
     <div class="stat-box"><div class="label">Completed</div><div class="val">${stats.completed}</div></div>
     <div class="stat-box"><div class="label">Pending</div><div class="val">${stats.pending}</div></div>
-    <div class="stat-box ${stats.absent >= th.absent ? "red" : ""}"><div class="label">Absent (AB)</div><div class="val">${stats.absent}</div></div>
+    ${invalidCard}
+    <div class="stat-box ${th.absent > 0 && stats.absent >= th.absent ? "red" : ""}"><div class="label">Absent (AB)</div><div class="val">${stats.absent}</div></div>
     <div class="stat-box red"><div class="label">Blooming (0–${c.bloomingMax})</div><div class="val">${stats.blooming}</div></div>
     <div class="stat-box amber"><div class="label">Rising (${c.risingMin}–${c.risingMax})</div><div class="val">${stats.rising}</div></div>
     <div class="stat-box green"><div class="label">Shining (${c.shiningMin}–${maxM})</div><div class="val">${stats.shining}</div></div>
@@ -894,7 +1122,7 @@ function renderDateError() {
   dateDisplay.classList.remove("is-invalid");
   const holiday = draftDate ? (state.holidays || []).find((h) => h.date === draftDate) : null;
   if (holiday) {
-    errEl.textContent = `⚠ ${formatDateDMY(draftDate)} is a holiday (${holiday.label}). You can still save if a special Slip Test was conducted.`;
+    errEl.textContent = `⚠ ${formatDateDMY(draftDate)} is a holiday (${holiday.label}). You can still save if a Slip Test was conducted on this date.`;
     errEl.className = "field-warning";
   } else {
     errEl.textContent = "";
@@ -904,13 +1132,17 @@ function renderDateError() {
 
 function renderValidationBanner() {
   const banner = document.getElementById("entryValidationBanner");
-  const errorKeys = Object.keys(draftErrors);
+  const secIndices = getFilteredStudentIndices(activeSection);
+  const secSet = new Set(secIndices);
+  const errorKeys = Object.keys(draftErrors).filter((k) => secSet.has(Number(k)));
+  const visibleSet = new Set(filterIndicesBySearch(secIndices, entrySearch));
   const parts = [];
   if (draftDateError) parts.push(`Date: ${draftDateError}`);
   if (errorKeys.length > 0) {
     const firstIdx = Number(errorKeys[0]);
     const firstStudent = state.students[firstIdx] || `Row ${firstIdx + 1}`;
-    parts.push(`${errorKeys.length} invalid mark ${errorKeys.length === 1 ? "entry" : "entries"} (e.g., ${firstStudent}: ${draftErrors[firstIdx]})`);
+    const hiddenHint = !visibleSet.has(firstIdx) && entrySearch.trim() ? " — hidden by search, clear search to fix" : "";
+    parts.push(`${errorKeys.length} invalid mark ${errorKeys.length === 1 ? "entry" : "entries"} (e.g., ${firstStudent}: ${draftErrors[firstIdx]}${hiddenHint})`);
   }
   if (parts.length === 0) {
     banner.classList.add("hidden");
@@ -935,7 +1167,9 @@ function updateEntryButtons() {
   const dateDisplay = document.getElementById("stDateDisplay");
   const calBtn = document.getElementById("btnOpenCalendar");
   const saved = getSavedTest(activeSubject, activeST);
-  const savedHasData = computeSTStats(activeSubject, activeST).hasActivity || Boolean(saved.date);
+  const savedDate = getTestDate(saved, activeSection);
+  const savedHasData = computeSTStats(activeSubject, activeST, activeSection).hasActivity || Boolean(savedDate);
+  const secHasDraft = getFilteredStudentIndices(activeSection).some((idx) => draftMarks[idx] !== undefined && String(draftMarks[idx]).trim() !== "") || Boolean(draftDate);
 
   if (isEditing) {
     badge.className = "badge badge-editing";
@@ -948,8 +1182,10 @@ function updateEntryButtons() {
     btnSaveBottom.classList.remove("hidden");
     btnCancelBottom.classList.remove("hidden");
     btnCancelBottom.disabled = !isDirty && !savedHasData;
-    btnClear.disabled = !savedHasData && !isDirty && Object.keys(draftMarks).length === 0 && !draftDate;
-    btnClear.title = "Clear all marks and date for this Slip Test";
+    btnClear.disabled = !savedHasData && !isDirty && !secHasDraft;
+    btnClear.title = activeSection === "all"
+      ? "Clear all marks and date for this Slip Test"
+      : `Clear marks and date for Section ${activeSection} in this Slip Test`;
     bottomStatus.textContent = isDirty ? "You have unsaved changes." : "Editing date & marks — click Save when done.";
     dateInput.disabled = false;
     dateDisplay.disabled = false;
@@ -977,11 +1213,17 @@ function renderEntryTab() {
   rebuildSubjectSelect();
   rebuildSectionFilters();
   const subj = getSubjects().find((x) => x.key === activeSubject);
-  const maxM = getMaxMarks();
+  const savedTest = getSavedTest(activeSubject, activeST);
+  const maxM = getTestMaxMarks(savedTest);
   const showSecBadge = getSections().length > 1;
 
+  const scaleNote = savedTest.maxMarks !== undefined && maxM !== getMaxMarks() ? ` (saved scale; new tests use ${getMaxMarks()})` : "";
+  document.getElementById("entryTableSubtitle").innerHTML =
+    `Max Marks: ${maxM}${escapeHtml(scaleNote)} · Enter whole marks (0–${maxM}) or tap <strong>AB</strong> for absent. Blank = Pending. Click <strong>Save</strong> to apply changes.`;
+  document.getElementById("entryMarksHeader").textContent = `Marks (0–${maxM}) / AB`;
+
   document.getElementById("stDateInput").value = draftDate || "";
-  document.getElementById("stDateDisplay").value = formatDateDMY(draftDate || "");
+  document.getElementById("stDateDisplay").value = draftDateError ? draftDateText : formatDateDMY(draftDate || "");
   document.getElementById("stProgressText").textContent = `ST-${activeST} of ${subj.maxST}`;
   const secTag = activeSection !== "all" ? ` (Section ${escapeHtml(activeSection)})` : "";
   document.getElementById("entryTableTitle").innerHTML = `${escapeHtml(subj.name)} — ST-${activeST}${secTag} <span id="entryModeBadge" class="badge"></span>`;
@@ -997,6 +1239,7 @@ function renderEntryTab() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `st-pill ${i === activeST ? "active" : ""} ${stStats.hasActivity ? "has-data" : ""}`;
+    btn.setAttribute("aria-pressed", i === activeST ? "true" : "false");
     const dateSuffix = stStats.date ? ` · ${escapeHtml(formatDateDMY(stStats.date))}` : "";
     btn.innerHTML = `<span class="dot"></span> ST-${i}${dateSuffix}`;
     btn.addEventListener("click", () => {
@@ -1043,7 +1286,7 @@ function renderEntryTab() {
     tbody.innerHTML = `<tr><td colspan="6" style="padding:18px;color:#64748b;">No student matches "<strong>${escapeHtml(entrySearch.trim())}</strong>".</td></tr>`;
     return;
   }
-  visibleIndices.forEach((idx, rowNum) => {
+  visibleIndices.forEach((idx) => {
     const studentName = state.students[idx];
     const secBadge = showSecBadge ? ` <span class="sec-badge">${escapeHtml(getStudentSection(idx))}</span>` : "";
     const rawVal = draftMarks[idx] ?? "";
@@ -1060,18 +1303,18 @@ function renderEntryTab() {
       catHtml = `<span class="badge badge-ab">Absent</span>`;
       gradeHtml = `<span class="badge badge-ab">AB</span>`;
     } else if (v.valid && v.type === "num") {
-      const cat = getTestCategory(v.value);
+      const cat = getTestCategory(v.value, maxM);
       catHtml = `<span class="badge ${cat.cls}">${escapeHtml(cat.label)}</span>`;
       gradeHtml = `<span class="badge ${overall.badgeCls}">${escapeHtml(overall.grade)}</span>`;
     }
 
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td class="col-sno">${rowNum + 1}</td>
+      <td class="col-sno">${idx + 1}</td>
       <td class="col-name">${escapeHtml(studentName)}${secBadge}</td>
       <td>
         <div class="mark-control">
-          <input type="text" class="mark-input ${hasErr ? "is-invalid" : ""}" inputmode="numeric" pattern="[0-9]*" enterkeyhint="next" placeholder="0–${maxM}"
+          <input type="text" class="mark-input ${hasErr ? "is-invalid" : ""}" inputmode="numeric" maxlength="3" enterkeyhint="next" placeholder="0–${maxM}"
             aria-label="Marks for ${escapeHtml(studentName)}"
             value="${escapeHtml(rawVal)}" data-idx="${idx}" ${isEditing ? "" : "disabled"} />
           <button type="button" class="ab-btn ${v.valid && v.type === "ab" ? "active" : ""}" data-ab-idx="${idx}"
@@ -1117,6 +1360,18 @@ function renderEntryTab() {
       renderValidationBanner();
     });
 
+    inp.addEventListener("blur", (e) => {
+      const idx = Number(e.target.dataset.idx);
+      const trimmed = String(e.target.value || "").trim();
+      if (trimmed.toUpperCase() === "A") {
+        const v = validateRawMark(trimmed, maxM);
+        draftErrors[idx] = v.error;
+        e.target.classList.add("is-invalid");
+        updateRowAndDraftStats(idx, e.target.closest("tr"));
+        renderValidationBanner();
+      }
+    });
+
     // Keyboard navigation: ArrowDown / Enter -> next student, ArrowUp -> previous student
     inp.addEventListener("keydown", (e) => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
@@ -1159,7 +1414,7 @@ function renderEntryTab() {
 }
 
 function updateRowAndDraftStats(idx, tr) {
-  const maxM = getMaxMarks();
+  const maxM = getTestMaxMarks(getSavedTest(activeSubject, activeST));
   const rawVal = draftMarks[idx] ?? "";
   const v = validateRawMark(rawVal, maxM);
   const hasErr = Boolean(draftErrors[idx]);
@@ -1177,7 +1432,7 @@ function updateRowAndDraftStats(idx, tr) {
     catHtml = `<span class="badge badge-ab">Absent</span>`;
     gradeHtml = `<span class="badge badge-ab">AB</span>`;
   } else if (v.valid && v.type === "num") {
-    const cat = getTestCategory(v.value);
+    const cat = getTestCategory(v.value, maxM);
     catHtml = `<span class="badge ${cat.cls}">${escapeHtml(cat.label)}</span>`;
     gradeHtml = `<span class="badge ${overall.badgeCls}">${escapeHtml(overall.grade)}</span>`;
   }
@@ -1189,8 +1444,8 @@ function updateRowAndDraftStats(idx, tr) {
 
 // ---------- Tab 2: Student Grades ----------
 function renderGradesTab() {
-  rebuildGradeScopeFilter();
   rebuildGradeSubjectFilter();
+  rebuildGradeScopeFilter();
   rebuildSectionFilters();
   const allSubjects = getSubjects();
   const subjects = gradeSubject === "all"
@@ -1222,6 +1477,14 @@ function renderGradesTab() {
   `;
 
   const counts = { A: 0, B: 0, C: 0, D: 0, none: 0 };
+  allSecIndices.forEach((idx) => {
+    const gAll = computeStudentGrades(idx, gradeScope, false, gradeSubject);
+    if (gAll.grade === "A") counts.A++;
+    else if (gAll.grade === "B") counts.B++;
+    else if (gAll.grade === "C") counts.C++;
+    else if (gAll.grade.startsWith("D")) counts.D++;
+    else counts.none++;
+  });
   const tbody = document.getElementById("gradesTableBody");
   tbody.innerHTML = "";
 
@@ -1238,8 +1501,11 @@ function renderGradesTab() {
 
   const scopeLabel = gradeScope === "all" ? "Overall (All STs)" : `ST-${gradeScope}`;
   const secLabel = activeSection === "all" ? "All Sections" : `Section ${activeSection}`;
+  const subjScopeText = gradeSubject === "all"
+    ? `Lowest subject % across ${subjectsWithData.length} of ${subjects.length} subjects.`
+    : `Subject: ${subjects[0]?.name || gradeSubject}.`;
   document.getElementById("gradesSubtitle").textContent =
-    `Year: ${state.academicYear} · ${secLabel} · Scope: ${scopeLabel} · Saved marks only · Lowest subject % across ${subjectsWithData.length} of ${subjects.length} subjects.`;
+    `Year: ${state.academicYear} · ${secLabel} · Scope: ${scopeLabel} · Saved marks only · ${subjScopeText}`;
 
   const banner = document.getElementById("gradesScopeBanner");
   if (allSecIndices.length === 0) {
@@ -1248,7 +1514,7 @@ function renderGradesTab() {
   } else if (subjectsWithData.length === 0) {
     banner.textContent = `No saved marks for ${secLabel} (${scopeLabel}) yet.`;
     banner.className = "inline-alert inline-alert-info";
-  } else if (subjectsWithData.length < subjects.length) {
+  } else if (gradeSubject === "all" && subjectsWithData.length < subjects.length) {
     const names = subjectsWithData.map((s) => s.short).join(", ");
     banner.textContent = `Provisional grades for ${secLabel} (${scopeLabel}): only ${subjectsWithData.length} of ${subjects.length} subjects entered (${names}). Final category requires all ${subjects.length} subjects.`;
     banner.className = "inline-alert inline-alert-info";
@@ -1256,14 +1522,9 @@ function renderGradesTab() {
     banner.className = "inline-alert hidden";
   }
 
-  visibleIndices.forEach((idx, rowNum) => {
+  visibleIndices.forEach((idx) => {
     const name = state.students[idx];
     const g = computeStudentGrades(idx, gradeScope, false, gradeSubject);
-    if (g.grade === "A") counts.A++;
-    else if (g.grade === "B") counts.B++;
-    else if (g.grade === "C") counts.C++;
-    else if (g.grade.startsWith("D")) counts.D++;
-    else counts.none++;
 
     const subjCells = subjects.map((s) => {
       if (gradeScope !== "all" && Number(gradeScope) > s.maxST) {
@@ -1274,7 +1535,7 @@ function renderGradesTab() {
       if (pct === null) {
         return ab > 0 ? `<td><span class="badge badge-ab">AB</span></td>` : `<td class="badge-empty">—</td>`;
       }
-      const cls = pct >= 80 ? "badge-a" : pct >= 60 ? "badge-b" : pct >= 45 ? "badge-c" : "badge-d";
+      const cls = pct >= 80 ? "badge-a" : pct >= 60 ? "badge-b" : pct >= 45 ? "badge-c" : pct >= 35 ? "badge-d5" : "badge-d";
       const metaParts = [];
       if (gradeScope === "all") metaParts.push(`${g.subjectTests[s.key]}/${s.maxST} ST`);
       if (ab > 0) metaParts.push(`${ab} AB`);
@@ -1289,7 +1550,7 @@ function renderGradesTab() {
 
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td>${rowNum + 1}</td>
+      <td>${idx + 1}</td>
       <td class="left"><strong>${escapeHtml(name)}</strong></td>
       ${showSecCol ? `<td><span class="sec-badge">${escapeHtml(getStudentSection(idx))}</span></td>` : ""}
       ${subjCells}
@@ -1333,11 +1594,6 @@ function renderSheet1Tab() {
   const secStrength = getFilteredStudentIndices(activeSection).length;
   const th = getHighlightThresholds(secStrength);
 
-  const holidayMap = new Map();
-  (state.holidays || []).forEach((h) => {
-    if (!holidayMap.has(h.date)) holidayMap.set(h.date, h.label);
-  });
-
   tbody.innerHTML = "";
   if (timeline.length === 0) {
     tbody.innerHTML = `<tr><td colspan="10" style="padding:18px;color:#64748b;">No slip tests or holidays entered for ${escapeHtml(state.academicYear)}.</td></tr>`;
@@ -1349,12 +1605,10 @@ function renderSheet1Tab() {
       tr.innerHTML = `<td></td><td>${escapeHtml(formatDateDMY(row.data.date))}</td><td colspan="8" class="holiday-label">${escapeHtml(row.data.label)}</td>`;
     } else {
       const d = row.data;
-      const isSpecialOnHoliday = Boolean(d.date && holidayMap.has(d.date));
-      if (isSpecialOnHoliday) tr.className = "special-test-row";
-      else if (!d.isConducted) tr.className = "ab-only-row";
+      if (!d.isConducted) tr.className = "ab-only-row";
       const dateText = d.date ? formatDateDMY(d.date) : "Date Not Set";
       const notes = [];
-      if (isSpecialOnHoliday) notes.push(`Special Test on Holiday`);
+      if (d.maxMarks !== getMaxMarks()) notes.push(`Max ${d.maxMarks}`);
       if (!d.isConducted) notes.push(`All AB — excluded from avg`);
       const subjLabel = notes.length
         ? `<strong>${escapeHtml(d.subject)}</strong> <span class="sub-meta">(${escapeHtml(notes.join(" · "))})</span>`
@@ -1366,10 +1620,10 @@ function renderSheet1Tab() {
         <td>${d.total}</td>
         <td>${d.completed}</td>
         <td>${d.pending}</td>
-        <td class="${d.absent >= th.absent ? "hl-absent" : ""}">${d.absent}</td>
-        <td class="${d.blooming >= th.blooming ? "hl-blooming" : ""}">${d.blooming}</td>
+        <td class="${th.absent > 0 && d.absent >= th.absent ? "hl-absent" : ""}">${d.absent}</td>
+        <td class="${th.blooming > 0 && d.blooming >= th.blooming ? "hl-blooming" : ""}">${d.blooming}</td>
         <td>${d.rising}</td>
-        <td class="${d.shining >= th.shining ? "hl-shining" : ""}">${d.shining}</td>
+        <td class="${th.shining > 0 && d.shining >= th.shining ? "hl-shining" : ""}">${d.shining}</td>
       `;
     }
     tbody.appendChild(tr);
@@ -1388,8 +1642,9 @@ function renderSheet1Tab() {
       <td>${avg("shining")}</td>
     </tr>
   `;
-  document.getElementById("sheet1HighlightKey").textContent =
-    `Color Key (${activeSection === "all" ? `Strength ${secStrength}` : `Section ${activeSection} Strength ${secStrength}`}): Red = Holiday/Sunday/2nd Sat · Blue = Special Test on Holiday · Shaded = Blooming Stars (≥${th.blooming}) · Underlined = Shining Stars (≥${th.shining}) · Bold Absent = ≥${th.absent}`;
+  document.getElementById("sheet1HighlightKey").textContent = secStrength === 0
+    ? `Color Key (${activeSection === "all" ? "Strength 0" : `Section ${activeSection} Strength 0`}): No students in this section.`
+    : `Color Key (${activeSection === "all" ? `Strength ${secStrength}` : `Section ${activeSection} Strength ${secStrength}`}): Red = Holiday/Sunday/2nd Sat · Shaded = Blooming Stars (≥${th.blooming}) · Underlined = Shining Stars (≥${th.shining}) · Bold Absent = ≥${th.absent}`;
 }
 
 function renderSheet2Tab() {
@@ -1479,7 +1734,7 @@ function getHighestUsedST(subjectKey) {
   Object.keys(subjTests).forEach((k) => {
     const num = Number(k);
     const t = subjTests[k];
-    if (num > highest && t && (Object.keys(t.marks || {}).length > 0 || t.date)) {
+    if (num > highest && t && (Object.keys(t.marks || {}).length > 0 || getTestDate(t, "all"))) {
       highest = num;
     }
   });
@@ -1536,6 +1791,7 @@ function renderSubjectsConfig() {
     btn.addEventListener("click", () => {
       const s = state.subjects[Number(btn.dataset.dec)];
       if (s.maxST <= 1) return;
+      if (isDirty && activeSubject === s.key && activeST >= s.maxST && !confirmDiscardIfDirty()) return;
       const highestUsed = getHighestUsedST(s.key);
       if (s.maxST <= highestUsed) {
         if (!confirm(`ST-${s.maxST} in ${s.name} already has saved date or marks. Reducing to ${s.maxST - 1} will hide/remove ST-${s.maxST}. Continue?`)) {
@@ -1543,10 +1799,11 @@ function renderSubjectsConfig() {
         }
         delete state.tests[s.key][s.maxST];
       }
+      const affectedActive = activeSubject === s.key && activeST >= s.maxST;
       s.maxST--;
       ensureValidActiveSelection();
       saveState();
-      loadDraftForCurrentST();
+      if (affectedActive || !isDirty) loadDraftForCurrentST();
       renderSubjectsConfig();
       rebuildSubjectSelect();
       rebuildGradeScopeFilter();
@@ -1559,12 +1816,14 @@ function renderSubjectsConfig() {
       const idx = Number(btn.dataset.rmSubj);
       const s = state.subjects[idx];
       if (state.subjects.length <= 1) return showToast("Keep at least 1 subject.", "error");
+      if (isDirty && activeSubject === s.key && !confirmDiscardIfDirty()) return;
       if (!confirm(`Remove subject "${s.name}" and all its Slip Test marks for ${state.academicYear}?`)) return;
+      const wasActive = activeSubject === s.key;
       state.subjects.splice(idx, 1);
       delete state.tests[s.key];
       ensureValidActiveSelection();
       saveState();
-      loadDraftForCurrentST();
+      if (wasActive || !isDirty) loadDraftForCurrentST();
       renderSubjectsConfig();
       rebuildSubjectSelect();
       rebuildGradeScopeFilter();
@@ -1576,6 +1835,8 @@ function renderSubjectsConfig() {
 function renderHolidaysConfig() {
   const list = state.holidays || [];
   document.getElementById("holidayCount").textContent = list.length;
+  const clearBtn = document.getElementById("btnClearHolidays");
+  if (clearBtn) clearBtn.disabled = list.length === 0;
   const container = document.getElementById("holidayList");
   container.innerHTML = "";
   if (list.length === 0) {
@@ -1624,8 +1885,18 @@ function renderSectionsConfig() {
       for (let i = 0; i < state.students.length; i++) {
         if (getStudentSection(i) === sec) state.studentSections[i] = fallbackSec;
       }
+      getSubjects().forEach((subj) => {
+        for (let st = 1; st <= subj.maxST; st++) {
+          const t = state.tests[subj.key]?.[st];
+          if (t && t.sectionDates && Object.prototype.hasOwnProperty.call(t.sectionDates, sec)) {
+            delete t.sectionDates[sec];
+            syncLegacyTestDate(t);
+          }
+        }
+      });
       state.sections.splice(idx, 1);
       if (activeSection === sec) activeSection = "all";
+      editingStudentIdx = null;
       saveState();
       updateDynamicLabels();
       renderSettingsTab();
@@ -1679,14 +1950,6 @@ function renderSettingsTab() {
     delYearBtn.title = years.length <= 1 ? "Keep at least 1 academic year" : `Delete Academic Year ${store.activeYear}`;
   }
 
-  const expYearSel = document.getElementById("exportYearSelect");
-  if (expYearSel) {
-    const prevExp = expYearSel.value;
-    expYearSel.innerHTML = years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("")
-      + `<option value="__ALL__">All Years (${years.length})</option>`;
-    expYearSel.value = (prevExp === "__ALL__" || years.includes(prevExp)) ? prevExp : store.activeYear;
-  }
-
   const schList = ensureSchoolsDirectory();
   const schSel = document.getElementById("schoolProfileSelect");
   if (schSel) {
@@ -1733,7 +1996,7 @@ function renderSettingsTab() {
     grid.innerHTML = `<p class="muted">No student matches "<strong>${escapeHtml(rosterSearch.trim())}</strong>".</p>`;
     return;
   }
-  visibleIndices.forEach((idx, rowNum) => {
+  visibleIndices.forEach((idx) => {
     const name = state.students[idx];
     const curSec = getStudentSection(idx);
     const secOptions = sections.map((s) => `<option value="${escapeHtml(s)}" ${s === curSec ? "selected" : ""}>${escapeHtml(s)}</option>`).join("");
@@ -1743,7 +2006,7 @@ function renderSettingsTab() {
       const yearOptions = years.map((y) => `<option value="${escapeHtml(y)}" ${y === store.activeYear ? "selected" : ""}>${escapeHtml(y)}</option>`).join("");
       div.className = "roster-item is-editing";
       div.innerHTML = `
-        <input type="text" class="roster-edit-input" data-edit-name="${idx}" value="${escapeHtml(name)}" maxlength="80" aria-label="Edit name for student ${rowNum + 1}" />
+        <input type="text" class="roster-edit-input" data-edit-name="${idx}" value="${escapeHtml(name)}" maxlength="80" aria-label="Edit name for student ${idx + 1}" />
         <select class="roster-sec-select" data-edit-year="${idx}" aria-label="Edit academic year for ${escapeHtml(name)}">${yearOptions}</select>
         <select class="roster-sec-select" data-edit-sec="${idx}" aria-label="Edit section for ${escapeHtml(name)}">${secOptions}</select>
         <span class="roster-actions">
@@ -1753,7 +2016,7 @@ function renderSettingsTab() {
     } else {
       div.className = "roster-item";
       div.innerHTML = `
-        <span class="roster-name"><strong>${rowNum + 1}.</strong> ${escapeHtml(name)}</span>
+        <span class="roster-name" title="${escapeHtml(name)}"><strong>${idx + 1}.</strong> ${escapeHtml(name)}</span>
         <span class="roster-actions">
           <select class="roster-sec-select" data-sec-idx="${idx}" aria-label="Section for ${escapeHtml(name)}">${secOptions}</select>
           <button type="button" class="edit-btn" title="Edit student name or section" aria-label="Edit ${escapeHtml(name)}" data-ed="${idx}">Edit</button>
@@ -1810,7 +2073,7 @@ function renderSettingsTab() {
       const nameInp = grid.querySelector(`input[data-edit-name="${idx}"]`);
       const yearSelEl = grid.querySelector(`select[data-edit-year="${idx}"]`);
       const secSel = grid.querySelector(`select[data-edit-sec="${idx}"]`);
-      const trimmed = (nameInp?.value || "").trim();
+      const trimmed = (nameInp?.value || "").trim().replace(/\s+/g, " ");
       const targetYearKey = yearSelEl?.value || store.activeYear;
       const chosenSec = secSel?.value || getStudentSection(idx);
       if (!trimmed) return showToast("Student name cannot be empty.", "error");
@@ -1875,6 +2138,8 @@ function renderSettingsTab() {
       if (!confirm(msg)) return;
       shiftStudentMarksOnRemove(idx);
       state.students.splice(idx, 1);
+      if (editingStudentIdx === idx) editingStudentIdx = null;
+      else if (editingStudentIdx !== null && editingStudentIdx > idx) editingStudentIdx--;
       saveState();
       updateDynamicLabels();
       renderSettingsTab();
@@ -1883,47 +2148,12 @@ function renderSettingsTab() {
   });
 }
 
-// ---------- Export / Import ----------
-function downloadJson(obj, filename) {
-  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(a.href);
-}
-
 function safeSlug(str) {
-  return String(str || "export").replace(/[^a-zA-Z0-9_-]/g, "_");
-}
-
-function sanitizeImportedMarks(rawMarks, srcStudents, dstStudents, maxM) {
-  const cleaned = {};
-  let skippedInvalid = 0, unmatchedStudents = 0;
-  if (!rawMarks || typeof rawMarks !== "object") return { cleaned, skippedInvalid, unmatchedStudents };
-
-  if (Array.isArray(srcStudents) && srcStudents.length > 0) {
-    const dstMap = new Map();
-    dstStudents.forEach((n, i) => dstMap.set(n.trim().toLowerCase(), i));
-    Object.keys(rawMarks).forEach((k) => {
-      const sIdx = Number(k);
-      if (!Number.isInteger(sIdx) || sIdx < 0 || sIdx >= srcStudents.length) return;
-      const dIdx = dstMap.get(String(srcStudents[sIdx] ?? "").trim().toLowerCase());
-      if (dIdx === undefined) { unmatchedStudents++; return; }
-      const v = validateRawMark(rawMarks[k], maxM);
-      if (!v.valid) skippedInvalid++;
-      else if (v.type === "ab" || v.type === "num") cleaned[dIdx] = v.normalized;
-    });
-  } else {
-    Object.keys(rawMarks).forEach((k) => {
-      const dIdx = Number(k);
-      if (!Number.isInteger(dIdx) || dIdx < 0 || dIdx >= dstStudents.length) return;
-      const v = validateRawMark(rawMarks[k], maxM);
-      if (!v.valid) skippedInvalid++;
-      else if (v.type === "ab" || v.type === "num") cleaned[dIdx] = v.normalized;
-    });
-  }
-  return { cleaned, skippedInvalid, unmatchedStudents };
+  const cleaned = String(str || "export")
+    .trim()
+    .replace(/[^\p{L}\p{M}\p{N}_-]+/gu, "_")
+    .replace(/^_+|_+$/g, "");
+  return cleaned || "export";
 }
 
 // ---------- Excel Export ----------
@@ -2020,7 +2250,6 @@ async function downloadExcel() {
     }
 
     const timeline = buildCombinedTimeline(secFilter);
-    const holidayDatesSet = new Set((state.holidays || []).map((h) => h.date));
     const startRow = 6;
     timeline.forEach((item, idx) => {
       const rowIdx = startRow + idx;
@@ -2040,10 +2269,9 @@ async function downloadExcel() {
         row.height = 18;
       } else {
         const d = item.data;
-        const isSpecialOnHoliday = Boolean(d.date && holidayDatesSet.has(d.date));
         row.getCell(1).value = d.label;
         if (d.date) { row.getCell(2).value = isoToExcelDate(d.date); row.getCell(2).numFmt = "dd-mm-yyyy"; }
-        row.getCell(3).value = isSpecialOnHoliday ? `${d.subject} (Special Test)` : d.subject;
+        row.getCell(3).value = d.subject;
         row.getCell(4).value = { formula: `IF(OR(C${rowIdx}="",LEFT(C${rowIdx},1)="—"),"",$J$2)`, result: d.total };
         row.getCell(5).value = d.completed;
         row.getCell(6).value = d.pending;
@@ -2052,22 +2280,22 @@ async function downloadExcel() {
         row.getCell(9).value = d.rising;
         row.getCell(10).value = d.shining;
 
-        const bg = isSpecialOnHoliday ? "FFEFF6FF" : (!d.isConducted ? "FFFFF7ED" : (idx % 2 === 0 ? "FFFFFFFF" : "FFFAFAFA"));
-        const txtColor = isSpecialOnHoliday ? "FF1E40AF" : "FF111827";
+        const bg = !d.isConducted ? "FFFFF7ED" : (idx % 2 === 0 ? "FFFFFFFF" : "FFFAFAFA");
+        const txtColor = "FF111827";
         for (let col = 1; col <= 10; col++) {
           const cell = row.getCell(col);
           cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } };
-          cell.font = { size: 10, bold: isSpecialOnHoliday, color: { argb: txtColor } };
+          cell.font = { size: 10, color: { argb: txtColor } };
           cell.alignment = { horizontal: "center", vertical: "middle" };
           cell.border = thinBorder;
           if (col >= 4) cell.numFmt = "0";
         }
-        if (d.absent >= th.absent) row.getCell(7).font = { bold: true, size: 10 };
-        if (d.blooming >= th.blooming) {
+        if (th.absent > 0 && d.absent >= th.absent) row.getCell(7).font = { bold: true, size: 10 };
+        if (th.blooming > 0 && d.blooming >= th.blooming) {
           row.getCell(8).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
           row.getCell(8).font = { bold: true, size: 10 };
         }
-        if (d.shining >= th.shining) row.getCell(10).font = { underline: true, bold: true, size: 10 };
+        if (th.shining > 0 && d.shining >= th.shining) row.getCell(10).font = { underline: true, bold: true, size: 10 };
         row.height = 19;
       }
     });
@@ -2120,26 +2348,28 @@ async function downloadExcel() {
 
     const keyRowIdx = avgRowIdx + 1;
     ws1.mergeCells(`A${keyRowIdx}:J${keyRowIdx}`);
-    ws1.getCell(`A${keyRowIdx}`).value =
-      `Highlight Key (Monochrome Print Friendly, Strength ${strength}):  Shaded Box = High Blooming Stars (≥${th.blooming}, needs focus)  |  Underlined = Top Shining Stars (≥${th.shining})  |  Bold Absent = Absent ≥${th.absent} students`;
+    ws1.getCell(`A${keyRowIdx}`).value = strength === 0
+      ? `Highlight Key (Strength 0): No students in this section.`
+      : `Highlight Key (Monochrome Print Friendly, Strength ${strength}):  Shaded Box = High Blooming Stars (≥${th.blooming}, needs focus)  |  Underlined = Top Shining Stars (≥${th.shining})  |  Bold Absent = Absent ≥${th.absent} students`;
     ws1.getCell(`A${keyRowIdx}`).font = { italic: true, size: 9, color: { argb: "FF374151" } };
     ws1.getCell(`A${keyRowIdx}`).alignment = { horizontal: "center", vertical: "middle" };
 
-    // SHEET 2 (fully dynamic for any number of subjects!)
+    // SHEET 2 (fully dynamic for any number of subjects, matches web preview's 11 columns!)
     const subjects = getSubjects();
+    const schoolBannerText = secFilter === "all" ? state.school.name : `${state.school.name} — Sec ${secFilter}`;
     const ws2 = wb.addWorksheet("2. Subject-Wise Analysis", {
       views: [{ state: "frozen", ySplit: 5 }],
       pageSetup: {
-        orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 1,
+        orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: subjects.length > 15 ? 0 : 1,
         margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 }
       }
     });
     ws2.columns = [
-      { width: 8 }, { width: 12 }, { width: 22 }, { width: 13 }, { width: 13 },
+      { width: 8 }, { width: 12 }, { width: 11 }, { width: 22 }, { width: 13 }, { width: 13 },
       { width: 13 }, { width: 11 }, { width: 16 }, { width: 16 }, { width: 16 }
     ];
 
-    ws2.mergeCells("A1:J1");
+    ws2.mergeCells("A1:K1");
     ws2.getCell("A1").value = titleBanner;
     ws2.getCell("A1").font = { name: "Calibri", size: 14, bold: true, color: { argb: "FF111827" } };
     ws2.getCell("A1").alignment = { horizontal: "center", vertical: "middle" };
@@ -2148,22 +2378,22 @@ async function downloadExcel() {
     ws2.mergeCells("A2:B2");
     ws2.getCell("A2").value = `SCHOOL (${state.academicYear}):`;
     ws2.getCell("A2").font = { bold: true, size: 10 };
-    ws2.mergeCells("C2:E2");
-    ws2.getCell("C2").value = { formula: `IF('1. Daily Slip Test Log'!C2="","",'1. Daily Slip Test Log'!C2)`, result: state.school.name };
+    ws2.mergeCells("C2:F2");
+    ws2.getCell("C2").value = { formula: `IF('1. Daily Slip Test Log'!C2="","",'1. Daily Slip Test Log'!C2)`, result: schoolBannerText };
     ws2.getCell("C2").font = { bold: true, size: 10 };
-    ws2.getCell("F2").value = "UDISE NO:";
-    ws2.getCell("F2").font = { bold: true, size: 10 };
-    ws2.mergeCells("G2:H2");
-    ws2.getCell("G2").value = { formula: `IF('1. Daily Slip Test Log'!G2="","",'1. Daily Slip Test Log'!G2)`, result: state.school.udise };
+    ws2.getCell("G2").value = "UDISE NO:";
     ws2.getCell("G2").font = { bold: true, size: 10 };
-    ws2.getCell("I2").value = "STRENGTH:";
-    ws2.getCell("I2").font = { bold: true, size: 10 };
-    ws2.getCell("J2").value = { formula: `IF('1. Daily Slip Test Log'!J2="","",'1. Daily Slip Test Log'!J2 & " Students")`, result: `${strength} Students` };
+    ws2.mergeCells("H2:I2");
+    ws2.getCell("H2").value = { formula: `IF('1. Daily Slip Test Log'!G2="","",'1. Daily Slip Test Log'!G2)`, result: state.school.udise };
+    ws2.getCell("H2").font = { bold: true, size: 10 };
+    ws2.getCell("J2").value = "STRENGTH:";
     ws2.getCell("J2").font = { bold: true, size: 10 };
-    for (let col = 1; col <= 10; col++) ws2.getCell(2, col).border = thinBorder;
+    ws2.getCell("K2").value = { formula: `IF('1. Daily Slip Test Log'!J2="","",'1. Daily Slip Test Log'!J2 & " Students")`, result: `${strength} Students` };
+    ws2.getCell("K2").font = { bold: true, size: 10 };
+    for (let col = 1; col <= 11; col++) ws2.getCell(2, col).border = thinBorder;
     ws2.getRow(2).height = 20;
 
-    ws2.mergeCells("A4:J4");
+    ws2.mergeCells("A4:K4");
     ws2.getCell("A4").value = "2. SUBJECT-WISE DETAILED RESULTS & AVERAGES (AUTO-CALCULATED FROM SHEET 1)";
     ws2.getCell("A4").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F2937" } };
     ws2.getCell("A4").font = { bold: true, size: 11, color: { argb: "FFFFFFFF" } };
@@ -2172,14 +2402,14 @@ async function downloadExcel() {
 
     const s2r5 = ws2.getRow(5);
     s2r5.values = [
-      "S.No", "Tests\nConducted", "Subject", "Avg Total\nStudents",
+      "S.No", "Tests\nConducted", "Max\nPlanned", "Subject", "Avg Total\nStudents",
       "Avg\nCompleted", "Avg\nPending", "Avg\nAbsent",
       `Avg Blooming\nStars (0-${c.bloomingMax})`,
       `Avg Rising\nStars (${c.risingMin}-${c.risingMax})`,
       `Avg Shining\nStars (${c.shiningMin}-${maxM})`
     ];
     s2r5.height = 38;
-    for (let col = 1; col <= 10; col++) {
+    for (let col = 1; col <= 11; col++) {
       const cell = s2r5.getCell(col);
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
       cell.font = { bold: true, size: 10 };
@@ -2197,24 +2427,26 @@ async function downloadExcel() {
 
       row.getCell(1).value = i + 1;
       row.getCell(2).value = {
-        formula: `COUNTIFS(${s1Ref}!$C$${startRow}:$C$${lastDataRow},C${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0")`,
+        formula: `COUNTIFS(${s1Ref}!$C$${startRow}:$C$${lastDataRow},D${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0")`,
         result: matches.length
       };
-      row.getCell(3).value = subj.name;
-      colsMap.forEach(([col, colL, key]) => {
-        row.getCell(col).value = {
-          formula: `IF(COUNTIFS(${s1Ref}!$C$${startRow}:$C$${lastDataRow},C${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0")>0,ROUND(AVERAGEIFS(${s1Ref}!${colL}$${startRow}:${colL}$${lastDataRow},${s1Ref}!$C$${startRow}:$C$${lastDataRow},C${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0"),1),"")`,
+      row.getCell(3).value = subj.maxST;
+      row.getCell(4).value = subj.name;
+      colsMap.forEach(([s1Col, colL, key]) => {
+        const s2Col = s1Col + 1;
+        row.getCell(s2Col).value = {
+          formula: `IF(COUNTIFS(${s1Ref}!$C$${startRow}:$C$${lastDataRow},D${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0")>0,ROUND(AVERAGEIFS(${s1Ref}!${colL}$${startRow}:${colL}$${lastDataRow},${s1Ref}!$C$${startRow}:$C$${lastDataRow},D${rIdx},${s1Ref}!$E$${startRow}:$E$${lastDataRow},">0"),1),"")`,
           result: mAvg(key)
         };
-        row.getCell(col).numFmt = "General";
+        row.getCell(s2Col).numFmt = "General";
       });
 
       const bg = i % 2 === 0 ? "FFFFFFFF" : "FFFAFAFA";
-      for (let col = 1; col <= 10; col++) {
+      for (let col = 1; col <= 11; col++) {
         const cell = row.getCell(col);
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } };
-        cell.font = { size: 10, bold: col === 3 };
-        cell.alignment = { horizontal: col === 3 ? "left" : "center", vertical: "middle" };
+        cell.font = { size: 10, bold: col === 4 };
+        cell.alignment = { horizontal: col === 4 ? "left" : "center", vertical: "middle" };
         cell.border = thinBorder;
       }
       row.height = 20;
@@ -2224,38 +2456,43 @@ async function downloadExcel() {
     const sumRowIdx = lastSubjRow + 1;
     const sumRow = ws2.getRow(sumRowIdx);
     sumRow.getCell(2).value = { formula: `SUM(B${firstSubjRow}:B${lastSubjRow})`, result: conductedTests.length };
-    sumRow.getCell(3).value = {
+    sumRow.getCell(3).value = { formula: `SUM(C${firstSubjRow}:C${lastSubjRow})`, result: getTotalPlannedST() };
+    sumRow.getCell(4).value = {
       formula: `IF(B${sumRowIdx}=1,"OVERALL AVERAGE (1 Test)","OVERALL AVERAGE (" & B${sumRowIdx} & " Tests)")`,
       result: `OVERALL AVERAGE (${pluralTests(conductedTests.length)})`
     };
-    colsMap.forEach(([col, colL, key]) => {
-      sumRow.getCell(col).value = {
+    colsMap.forEach(([s1Col, colL, key]) => {
+      const s2Col = s1Col + 1;
+      sumRow.getCell(s2Col).value = {
         formula: `IF(COUNTIF(${s1Ref}!E${startRow}:E${lastDataRow},">0")>0,ROUND(AVERAGEIFS(${s1Ref}!${colL}${startRow}:${colL}${lastDataRow},${s1Ref}!E${startRow}:E${lastDataRow},">0"),1),"")`,
         result: avgVal(key)
       };
-      sumRow.getCell(col).numFmt = "General";
+      sumRow.getCell(s2Col).numFmt = "General";
     });
-    for (let col = 1; col <= 10; col++) {
+    for (let col = 1; col <= 11; col++) {
       const cell = sumRow.getCell(col);
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD1D5DB" } };
       cell.font = { bold: true, size: 10 };
-      cell.alignment = { horizontal: col === 3 ? "left" : "center", vertical: "middle" };
+      cell.alignment = { horizontal: col === 4 ? "left" : "center", vertical: "middle" };
       cell.border = thinBorder;
     }
     sumRow.height = 22;
 
     const notesHdrRow = sumRowIdx + 2;
-    ws2.mergeCells(`A${notesHdrRow}:J${notesHdrRow}`);
+    ws2.mergeCells(`A${notesHdrRow}:K${notesHdrRow}`);
     ws2.getCell(`A${notesHdrRow}`).value = "Key Highlights & Action Focus (Type your school notes below):";
     ws2.getCell(`A${notesHdrRow}`).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
     ws2.getCell(`A${notesHdrRow}`).font = { bold: true, size: 10 };
     ws2.getCell(`A${notesHdrRow}`).border = thinBorder;
 
-    ws2.mergeCells(`A${notesHdrRow + 1}:J${notesHdrRow + 3}`);
-    ws2.getCell(`A${notesHdrRow + 1}`).value = state.notes || "";
+    const notesText = state.notes || "";
+    const wrappedLines = notesText.split(/\r?\n/).reduce((sum, ln) => sum + Math.max(1, Math.ceil(ln.length / 110)), 0);
+    const notesTotalHeight = Math.max(72, wrappedLines * 16 + 16);
+    ws2.mergeCells(`A${notesHdrRow + 1}:K${notesHdrRow + 3}`);
+    ws2.getCell(`A${notesHdrRow + 1}`).value = notesText;
     ws2.getCell(`A${notesHdrRow + 1}`).alignment = { horizontal: "left", vertical: "top", wrapText: true };
     ws2.getCell(`A${notesHdrRow + 1}`).border = thinBorder;
-    for (let r = notesHdrRow + 1; r <= notesHdrRow + 3; r++) ws2.getRow(r).height = 24;
+    for (let r = notesHdrRow + 1; r <= notesHdrRow + 3; r++) ws2.getRow(r).height = Math.ceil(notesTotalHeight / 3);
 
     const buffer = await wb.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -2285,37 +2522,100 @@ document.getElementById("subjectSelect").addEventListener("change", (e) => {
 
 const ACTIVE_TAB_KEY = "ssc_active_tab_v1";
 
-function activateTab(target) {
+function activateTab(target, pushHistory = false) {
   const validTabs = ["entry", "grades", "sheet1", "sheet2", "settings"];
-  const tab = validTabs.includes(target) ? target : "entry";
+  const normalized = String(target || "").trim().toLowerCase();
+  const tab = validTabs.includes(normalized) ? normalized : "entry";
   document.querySelectorAll(".tab-btn").forEach((b) => {
     const isAct = b.dataset.tab === tab;
     b.classList.toggle("active", isAct);
     b.setAttribute("aria-selected", isAct ? "true" : "false");
+    b.setAttribute("tabindex", isAct ? "0" : "-1");
   });
   document.querySelectorAll(".tab-panel").forEach((p) => {
     p.classList.toggle("active", p.id === `tab-${tab}`);
   });
-  localStorage.setItem(ACTIVE_TAB_KEY, tab);
+  safeStorageSet(ACTIVE_TAB_KEY, tab);
   if (location.hash !== `#${tab}`) {
-    history.replaceState(null, "", `#${tab}`);
+    if (pushHistory && typeof history.pushState === "function") {
+      history.pushState(null, "", `#${tab}`);
+    } else {
+      history.replaceState(null, "", `#${tab}`);
+    }
   }
-  if (tab === "entry") renderEntryTab();
+  if (tab === "entry") {
+    if (!isDirty) loadDraftForCurrentST();
+    renderEntryTab();
+  }
   if (tab === "grades") renderGradesTab();
   if (tab === "sheet1") renderSheet1Tab();
   if (tab === "sheet2") renderSheet2Tab();
   if (tab === "settings") renderSettingsTab();
 }
 
-document.querySelectorAll(".tab-btn").forEach((btn) => {
+const tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
+tabButtons.forEach((btn, i) => {
   btn.addEventListener("click", () => {
-    activateTab(btn.dataset.tab);
+    activateTab(btn.dataset.tab, true);
+  });
+  btn.addEventListener("keydown", (e) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    let nextIdx = i;
+    if (e.key === "ArrowRight") nextIdx = (i + 1) % tabButtons.length;
+    if (e.key === "ArrowLeft") nextIdx = (i - 1 + tabButtons.length) % tabButtons.length;
+    if (e.key === "Home") nextIdx = 0;
+    if (e.key === "End") nextIdx = tabButtons.length - 1;
+    tabButtons[nextIdx].focus();
+    activateTab(tabButtons[nextIdx].dataset.tab, true);
   });
 });
 
+window.addEventListener("hashchange", () => {
+  const hashTab = (location.hash || "").replace("#", "");
+  if (hashTab) activateTab(hashTab, false);
+});
+
+const navTabsEl = document.querySelector(".nav-tabs");
+const navTabsWrapEl = document.querySelector(".nav-tabs-wrap");
+if (navTabsEl && navTabsWrapEl) {
+  const updateTabFade = () => {
+    const atEnd = navTabsEl.scrollLeft + navTabsEl.clientWidth >= navTabsEl.scrollWidth - 2;
+    navTabsWrapEl.classList.toggle("at-end", atEnd);
+  };
+  navTabsEl.addEventListener("scroll", updateTabFade);
+  window.addEventListener("resize", updateTabFade);
+  setTimeout(updateTabFade, 0);
+}
+
+function openNativeDatePicker(picker) {
+  if (!picker) return;
+  try {
+    if (typeof picker.showPicker === "function") {
+      picker.showPicker();
+      return;
+    }
+  } catch { /* fall back to click */ }
+  try { picker.click(); } catch { /* ignore */ }
+}
+
+function autoFormatDMYInput(inputEl) {
+  const raw = String(inputEl.value || "");
+  if (/^\d{3,8}$/.test(raw)) {
+    const digits = raw.slice(0, 8);
+    if (digits.length <= 2) return digits;
+    if (digits.length <= 4) return `${digits.slice(0, 2)}-${digits.slice(2)}`;
+    const formatted = `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`;
+    inputEl.value = formatted;
+    return formatted;
+  }
+  return raw;
+}
+
 function handleDateChange(e) {
   draftDate = e.target.value;
-  document.getElementById("stDateDisplay").value = formatDateDMY(draftDate);
+  draftDateText = formatDateDMY(draftDate);
+  document.getElementById("stDateDisplay").value = draftDateText;
   draftDateError = "";
   isDirty = true;
   renderDateError();
@@ -2329,12 +2629,12 @@ document.getElementById("btnOpenCalendar").addEventListener("click", () => {
   if (!isEditing) return;
   const picker = document.getElementById("stDateInput");
   picker.value = draftDate || "";
-  if (typeof picker.showPicker === "function") picker.showPicker();
-  else picker.click();
+  openNativeDatePicker(picker);
 });
 
 document.getElementById("stDateDisplay").addEventListener("input", (e) => {
-  const val = e.target.value.trim();
+  const val = autoFormatDMYInput(e.target).trim();
+  draftDateText = val;
   isDirty = true;
   if (val === "") {
     draftDate = "";
@@ -2347,6 +2647,7 @@ document.getElementById("stDateDisplay").addEventListener("input", (e) => {
       draftDateError = "";
       document.getElementById("stDateInput").value = iso;
     } else {
+      draftDate = "";
       draftDateError = "Enter a valid date as DD-MM-YYYY (e.g., 07-12-2026).";
     }
   }
@@ -2364,24 +2665,27 @@ function handleEditTest() {
 }
 
 function handleSaveTest() {
-  const maxM = getMaxMarks();
-  const cleanedMarks = {};
+  const saved = getSavedTest(activeSubject, activeST);
+  const maxM = getTestMaxMarks(saved);
+  const targetIndices = getFilteredStudentIndices(activeSection);
+  const cleanedMarks = activeSection === "all" ? {} : cloneObj(saved.marks || {});
   draftErrors = {};
   draftDateError = "";
 
-  for (let idx = 0; idx < state.students.length; idx++) {
+  targetIndices.forEach((idx) => {
     const v = validateRawMark(draftMarks[idx], maxM);
     if (!v.valid) draftErrors[idx] = v.error;
     else if (v.type === "ab" || v.type === "num") cleanedMarks[idx] = v.normalized;
-  }
+    else delete cleanedMarks[idx];
+  });
 
   const dateDisplayVal = document.getElementById("stDateDisplay").value.trim();
-  const hasAnyMarks = Object.keys(cleanedMarks).length > 0;
+  const hasMarksInScope = targetIndices.some((idx) => cleanedMarks[idx] !== undefined);
   if (dateDisplayVal !== "") {
     const parsedIso = parseDMYToISO(dateDisplayVal);
     if (!parsedIso) draftDateError = "Enter a valid date as DD-MM-YYYY (e.g., 07-12-2026).";
     else draftDate = parsedIso;
-  } else if (hasAnyMarks) {
+  } else if (hasMarksInScope) {
     draftDateError = "Date is required before saving marks.";
   } else {
     draftDate = "";
@@ -2398,17 +2702,48 @@ function handleSaveTest() {
     if (!ok) return;
   }
 
-  state.tests[activeSubject][activeST] = { date: draftDate, marks: cleanedMarks };
+  const hadSavedInScope = computeSTStats(activeSubject, activeST, activeSection).hasActivity || Boolean(getTestDate(saved, activeSection));
+  if (dateDisplayVal === "" && !hasMarksInScope && !hadSavedInScope) {
+    showToast("Nothing to save — enter a date and marks (or AB) first.", "info");
+    return;
+  }
+
+  const nextTest = { date: draftDate, marks: cleanedMarks };
+  if (activeSection !== "all") {
+    const nextSectionDates = {};
+    getSections().forEach((sec) => {
+      nextSectionDates[sec] = sec === activeSection ? draftDate : getTestDate(saved, sec);
+    });
+    nextTest.sectionDates = nextSectionDates;
+    syncLegacyTestDate(nextTest);
+  }
+  const hasAnyMarks = Object.keys(cleanedMarks).length > 0;
+  const hasAnyDate = Boolean(nextTest.date) || (nextTest.sectionDates && Object.values(nextTest.sectionDates).some(Boolean));
+  if (!hasAnyMarks && !hasAnyDate) {
+    state.tests[activeSubject][activeST] = { date: "", marks: {} };
+    saveState();
+    loadDraftForCurrentST();
+    renderEntryTab();
+    showToast(`Cleared ${activeSubject} ST-${activeST} (no date or marks remaining).`, "info");
+    return;
+  }
+  if (saved.maxMarks !== undefined) {
+    nextTest.maxMarks = maxM;
+  } else if (hasAnyMarks) {
+    nextTest.maxMarks = maxM;
+  }
+  state.tests[activeSubject][activeST] = nextTest;
   saveState();
   loadDraftForCurrentST();
   renderEntryTab();
-  showToast(`Saved ${activeSubject} ST-${activeST} successfully!`, "success");
+  showToast(`Saved ${activeSubject} ST-${activeST}${activeSection === "all" ? "" : ` (Section ${activeSection})`} successfully!`, "success");
 }
 
 function handleCancelTest() {
+  const wasDirty = isDirty;
   loadDraftForCurrentST();
   renderEntryTab();
-  showToast("Unsaved changes cancelled.", "info");
+  showToast(wasDirty ? "Unsaved changes cancelled." : "Exited edit mode.", "info");
 }
 
 document.getElementById("btnEditTest").addEventListener("click", handleEditTest);
@@ -2420,159 +2755,40 @@ document.getElementById("btnCancelTestBottom").addEventListener("click", handleC
 
 document.getElementById("btnClearTest").addEventListener("click", () => {
   if (!isEditing) return showToast("Click Edit first to clear this Slip Test.", "info");
-  if (!confirm(`Clear all marks AND date for ${activeSubject} ST-${activeST}?`)) return;
-  state.tests[activeSubject][activeST] = { date: "", marks: {} };
+  if (activeSection === "all") {
+    if (!confirm(`Clear all marks AND date for ${activeSubject} ST-${activeST}?`)) return;
+    state.tests[activeSubject][activeST] = { date: "", marks: {} };
+    saveState();
+    loadDraftForCurrentST();
+    renderEntryTab();
+    showToast(`Cleared ${activeSubject} ST-${activeST} (marks and date).`, "info");
+    return;
+  }
+  if (!confirm(`Clear marks and date for Section ${activeSection} in ${activeSubject} ST-${activeST}?`)) return;
+  const saved = getSavedTest(activeSubject, activeST);
+  const nextMarks = cloneObj(saved.marks || {});
+  getFilteredStudentIndices(activeSection).forEach((idx) => { delete nextMarks[idx]; });
+  const nextSectionDates = {};
+  getSections().forEach((sec) => {
+    nextSectionDates[sec] = sec === activeSection ? "" : getTestDate(saved, sec);
+  });
+  const hasRemainingDate = Object.values(nextSectionDates).some(Boolean);
+  const hasRemainingMarks = Object.keys(nextMarks).length > 0;
+  if (!hasRemainingDate && !hasRemainingMarks) {
+    state.tests[activeSubject][activeST] = { date: "", marks: {} };
+  } else {
+    const updated = { date: "", marks: nextMarks, sectionDates: nextSectionDates };
+    if (saved.maxMarks !== undefined) updated.maxMarks = saved.maxMarks;
+    syncLegacyTestDate(updated);
+    state.tests[activeSubject][activeST] = updated;
+  }
   saveState();
   loadDraftForCurrentST();
   renderEntryTab();
-  showToast(`Cleared ${activeSubject} ST-${activeST} (marks and date).`, "info");
+  showToast(`Cleared Section ${activeSection} in ${activeSubject} ST-${activeST} (marks and date).`, "info");
 });
 
 document.getElementById("btnDownloadExcel").addEventListener("click", downloadExcel);
-document.getElementById("btnDownloadExcelS1")?.addEventListener("click", downloadExcel);
-document.getElementById("btnDownloadExcelS2")?.addEventListener("click", downloadExcel);
-
-function confirmExportIfDirty() {
-  if (!isDirty) return true;
-  return confirm("You have unsaved changes on Marks Entry. Export the last saved data instead?");
-}
-
-document.getElementById("btnExportAll")?.addEventListener("click", () => {
-  if (!confirmExportIfDirty()) return;
-  const chosen = document.getElementById("exportYearSelect")?.value || store.activeYear;
-  if (chosen === "__ALL__") {
-    const yearKeys = Object.keys(store.years).sort();
-    downloadJson({ type: "archive", version: 4, activeYear: store.activeYear, years: store.years }, "ssc_all_years_data.json");
-    showToast(`Exported all ${yearKeys.length} academic year(s)!`, "success");
-  } else {
-    const yearData = store.years[chosen] || state;
-    downloadJson({ type: "full", version: 4, academicYear: yearData.academicYear, data: yearData }, `ssc_${safeSlug(yearData.academicYear)}_data.json`);
-    showToast(`Exported Academic Year ${yearData.academicYear}!`, "success");
-  }
-});
-
-document.getElementById("btnShareSubject")?.addEventListener("click", () => {
-  if (!confirmExportIfDirty()) return;
-  const payload = {
-    type: "subject", version: 3, academicYear: state.academicYear,
-    maxMarks: getMaxMarks(), subject: activeSubject,
-    students: [...state.students], tests: state.tests[activeSubject]
-  };
-  downloadJson(payload, `ssc_${safeSlug(state.academicYear)}_${safeSlug(activeSubject)}.json`);
-  showToast(`${activeSubject} exported! Send it on WhatsApp to import.`, "success");
-});
-
-document.getElementById("btnImportMerge")?.addEventListener("click", () => {
-  const fileInput = document.getElementById("importFileInput");
-  const file = fileInput.files?.[0];
-  if (!file) {
-    showImportStatus("✕ Import failed: Please choose a .json file first.", "error");
-    return showToast("Import failed: choose a .json file first.", "error");
-  }
-  if (!confirmDiscardIfDirty()) return;
-
-  const reader = new FileReader();
-  reader.onerror = () => {
-    showImportStatus("✕ Import failed: Could not read the selected file.", "error");
-    showToast("Import failed: could not read file.", "error");
-  };
-  reader.onload = () => {
-    try {
-      const parsed = JSON.parse(reader.result);
-      if (parsed.type === "subject" && parsed.subject && parsed.tests && typeof parsed.tests === "object") {
-        const fileYear = typeof parsed.academicYear === "string" && parsed.academicYear.trim() ? parsed.academicYear.trim() : null;
-        if (fileYear && fileYear !== state.academicYear) {
-          if (!confirm(`Year mismatch: this file is for Academic Year "${fileYear}", but you are currently viewing "${state.academicYear}". Import ${parsed.subject} into "${state.academicYear}" anyway?`)) {
-            return;
-          }
-        }
-        const subj = getSubjects().find((s) => s.key === parsed.subject);
-        if (!subj) {
-          showImportStatus(`✕ Import failed: Subject "${parsed.subject}" is not configured in ${state.academicYear}. Add it in Subjects first.`, "error");
-          return showToast("Import failed: subject not found.", "error");
-        }
-        const srcStudents = Array.isArray(parsed.students) ? parsed.students : null;
-        if (!srcStudents && !confirm("This older subject file doesn't include student names. Marks will be matched by row number. Continue?")) return;
-        const maxM = getMaxMarks();
-        let totalSkipped = 0, totalUnmatched = 0, withMarks = 0;
-        const nextSubjTests = {};
-        for (let i = 1; i <= subj.maxST; i++) {
-          const srcTest = parsed.tests[i] || parsed.tests[String(i)] || { date: "", marks: {} };
-          const safeDate = isValidISODate(srcTest.date) ? srcTest.date : "";
-          const { cleaned, skippedInvalid, unmatchedStudents } = sanitizeImportedMarks(srcTest.marks, srcStudents, state.students, maxM);
-          totalSkipped += skippedInvalid;
-          totalUnmatched += unmatchedStudents;
-          if (Object.keys(cleaned).length > 0) withMarks++;
-          nextSubjTests[i] = { date: safeDate, marks: cleaned };
-        }
-        state.tests[subj.key] = nextSubjTests;
-        saveState();
-        loadDraftForCurrentST();
-        renderEntryTab();
-        const warns = [];
-        if (totalSkipped > 0) warns.push(`${totalSkipped} invalid mark(s) skipped`);
-        if (totalUnmatched > 0) warns.push(`${totalUnmatched} student entry(s) unmatched`);
-        const warnText = warns.length ? ` (Warning: ${warns.join("; ")})` : "";
-        showImportStatus(`✓ Success: Imported ${subj.name} (${pluralTests(withMarks)} with marks) into ${state.academicYear}${warnText}.`, warns.length ? "info" : "success");
-        showToast(`Imported ${subj.name}!`, "success");
-      } else if (parsed.type === "full" && parsed.data && typeof parsed.data === "object" && Array.isArray(parsed.data.students) && parsed.data.tests && typeof parsed.data.tests === "object") {
-        const nextYearData = normalizeYearData(parsed.data, parsed.data.academicYear || state.academicYear);
-        const maxM = nextYearData.maxMarks;
-        let totalSkipped = 0;
-        nextYearData.subjects.forEach((s) => {
-          for (let i = 1; i <= s.maxST; i++) {
-            const { cleaned, skippedInvalid } = sanitizeImportedMarks(nextYearData.tests[s.key][i].marks, null, nextYearData.students, maxM);
-            totalSkipped += skippedInvalid;
-            nextYearData.tests[s.key][i].marks = cleaned;
-          }
-        });
-        store.years[nextYearData.academicYear] = nextYearData;
-        store.activeYear = nextYearData.academicYear;
-        state = store.years[store.activeYear];
-        saveState();
-        updateDynamicLabels();
-        rebuildSubjectSelect();
-        rebuildGradeScopeFilter();
-        loadDraftForCurrentST();
-        renderSettingsTab();
-        renderEntryTab();
-        const totalConducted = getAllConductedTests().length;
-        const warnText = totalSkipped > 0 ? ` (Warning: ${totalSkipped} invalid mark(s) skipped)` : "";
-        showImportStatus(`✓ Success: Imported ${state.academicYear} (${state.students.length} students, ${pluralTests(totalConducted)})${warnText}.`, totalSkipped > 0 ? "info" : "success");
-        showToast(`Imported ${state.academicYear}!`, "success");
-      } else if (parsed.type === "archive" && parsed.years && typeof parsed.years === "object") {
-        const yearKeys = Object.keys(parsed.years);
-        if (yearKeys.length === 0) {
-          showImportStatus("✕ Import failed: Archive file has no academic years.", "error");
-          return showToast("Import failed: empty archive.", "error");
-        }
-        yearKeys.forEach((yk) => {
-          const yData = normalizeYearData(parsed.years[yk], yk);
-          store.years[yData.academicYear] = yData;
-        });
-        store.activeYear = store.years[parsed.activeYear] ? parsed.activeYear : yearKeys[0];
-        state = store.years[store.activeYear];
-        saveState();
-        updateDynamicLabels();
-        rebuildSubjectSelect();
-        rebuildGradeScopeFilter();
-        loadDraftForCurrentST();
-        renderSettingsTab();
-        renderEntryTab();
-        showImportStatus(`✓ Success: Imported ${yearKeys.length} academic year(s) (${yearKeys.join(", ")}) from "${file.name}".`, "success");
-        showToast(`Imported ${yearKeys.length} academic year(s)!`, "success");
-      } else {
-        showImportStatus("✕ Import failed: Unrecognized file format. Use a file exported by this app.", "error");
-        showToast("Import failed: unrecognized file format.", "error");
-      }
-      fileInput.value = "";
-    } catch {
-      showImportStatus("✕ Import failed: The selected file is not valid JSON.", "error");
-      showToast("Import failed: invalid JSON file.", "error");
-    }
-  };
-  reader.readAsText(file);
-});
 
 function switchActiveYear(nextYearKey) {
   if (!store.years[nextYearKey]) return;
@@ -2583,13 +2799,14 @@ function switchActiveYear(nextYearKey) {
     return;
   }
   store.activeYear = nextYearKey;
+  safeStorageSet(ACTIVE_YEAR_KEY, nextYearKey);
   state = store.years[store.activeYear];
   activeST = 1;
   gradeScope = "all";
   gradeSubject = "all";
   editingStudentIdx = null;
   ensureValidActiveSelection();
-  saveState();
+  safeStorageSet(STORE_KEY, JSON.stringify(store));
   updateDynamicLabels();
   rebuildSubjectSelect();
   rebuildGradeScopeFilter();
@@ -2614,7 +2831,13 @@ document.getElementById("yearSwitcher").addEventListener("change", (e) => {
 
 ["entrySectionFilter", "gradeSectionFilter", "sheet1SectionFilter", "sheet2SectionFilter", "rosterSectionFilter"].forEach((id) => {
   document.getElementById(id).addEventListener("change", (e) => {
+    if (id === "entrySectionFilter" && !confirmDiscardIfDirty()) {
+      e.target.value = activeSection;
+      return;
+    }
     activeSection = e.target.value;
+    if (id === "rosterSectionFilter") editingStudentIdx = null;
+    if (id === "entrySectionFilter") loadDraftForCurrentST();
     updateDynamicLabels();
     if (id === "entrySectionFilter") renderEntryTab();
     if (id === "gradeSectionFilter") renderGradesTab();
@@ -2659,16 +2882,18 @@ document.getElementById("btnDeleteYear").addEventListener("click", () => {
   const delKey = store.activeYear;
   const conductedCount = getAllConductedTests("all").length;
   const ok = confirm(
-    `Delete Academic Year "${delKey}" (${state.students.length} students, ${pluralTests(conductedCount)})?\n\nThis cannot be undone unless you exported a backup first.`
+    `Delete Academic Year "${delKey}" (${state.students.length} students, ${pluralTests(conductedCount)})?\n\nThis cannot be undone and will remove it from Google Sheets sync as well.`
   );
   if (!ok) return;
 
   delete store.years[delKey];
   const remaining = Object.keys(store.years).sort();
   store.activeYear = remaining[0];
+  safeStorageSet(ACTIVE_YEAR_KEY, store.activeYear);
   state = store.years[store.activeYear];
   activeST = 1;
   gradeScope = "all";
+  gradeSubject = "all";
   activeSection = "all";
   editingStudentIdx = null;
   ensureValidActiveSelection();
@@ -2710,10 +2935,14 @@ document.getElementById("btnNewYear").addEventListener("click", () => {
     tests: createEmptyTests(copiedSubjects)
   };
   store.activeYear = trimmed;
+  safeStorageSet(ACTIVE_YEAR_KEY, trimmed);
   state = store.years[trimmed];
   activeSubject = state.subjects[0].key;
   activeST = 1;
   gradeScope = "all";
+  gradeSubject = "all";
+  activeSection = "all";
+  editingStudentIdx = null;
   saveState();
   updateDynamicLabels();
   rebuildSubjectSelect();
@@ -2737,12 +2966,12 @@ document.getElementById("schoolProfileSelect").addEventListener("change", (e) =>
 document.getElementById("btnAddSchool").addEventListener("click", () => {
   const nameRaw = prompt("Enter new School Name:");
   if (nameRaw === null) return;
-  const name = nameRaw.trim();
+  const name = nameRaw.trim().slice(0, 100);
   if (!name) return showToast("School name cannot be empty.", "error");
-  const udiseRaw = prompt(`Enter UDISE Number for "${name}":`);
+  const udiseRaw = prompt(`Enter 11-digit UDISE Number for "${name}":`);
   if (udiseRaw === null) return;
-  const udise = udiseRaw.trim();
-  if (!udise) return showToast("UDISE number cannot be empty.", "error");
+  const udise = udiseRaw.trim().slice(0, 30);
+  if (!/^\d{11}$/.test(udise)) return showToast("UDISE number must be exactly 11 digits.", "error");
   const list = ensureSchoolsDirectory();
   if (list.some((s) => s.udise.toLowerCase() === udise.toLowerCase())) {
     return showToast(`A school with UDISE "${udise}" is already saved.`, "error");
@@ -2760,6 +2989,12 @@ document.getElementById("btnDeleteSchool").addEventListener("click", () => {
   if (list.length <= 1) return showToast("Keep at least 1 saved school.", "error");
   const idx = getActiveSchoolProfileIndex();
   const target = list[idx];
+  const otherYears = Object.keys(store.years).filter(
+    (yk) => yk !== store.activeYear && store.years[yk].school?.udise === target.udise
+  );
+  if (otherYears.length > 0) {
+    return showToast(`Cannot delete "${target.name}" — still used by Academic Year(s): ${otherYears.join(", ")}.`, "error");
+  }
   if (!confirm(`Delete school profile "${target.name}" (${target.udise})?`)) return;
   list.splice(idx, 1);
   const next = list[0];
@@ -2771,12 +3006,15 @@ document.getElementById("btnDeleteSchool").addEventListener("click", () => {
 });
 
 document.getElementById("btnSaveSchool").addEventListener("click", () => {
-  const name = document.getElementById("settingSchoolName").value.trim();
+  const name = document.getElementById("settingSchoolName").value.trim().slice(0, 100);
   const udise = document.getElementById("settingUdise").value.trim();
-  const maxM = Math.round(Number(document.getElementById("settingMaxMarks").value));
+  const maxMRaw = document.getElementById("settingMaxMarks").value.trim();
+  const maxM = Number(maxMRaw);
   if (!name) return showToast("School name cannot be empty.", "error");
-  if (!udise) return showToast("UDISE number cannot be empty.", "error");
-  if (Number.isNaN(maxM) || maxM < 5 || maxM > 100) return showToast("Max Marks must be between 5 and 100.", "error");
+  if (!/^\d{11}$/.test(udise)) return showToast("UDISE number must be exactly 11 digits.", "error");
+  if (!maxMRaw || !Number.isInteger(maxM) || maxM < 5 || maxM > 100) {
+    return showToast("Max Marks must be a whole number between 5 and 100.", "error");
+  }
   const list = ensureSchoolsDirectory();
   const activeIdx = getActiveSchoolProfileIndex();
   if (list.some((s, i) => i !== activeIdx && s.udise.toLowerCase() === udise.toLowerCase())) {
@@ -2786,25 +3024,57 @@ document.getElementById("btnSaveSchool").addEventListener("click", () => {
     list[activeIdx].name = name;
     list[activeIdx].udise = udise;
   }
+  const prevMaxM = getMaxMarks();
+  let lockedExistingCount = 0;
+  if (maxM !== prevMaxM) {
+    getSubjects().forEach((subj) => {
+      for (let st = 1; st <= subj.maxST; st++) {
+        const t = state.tests[subj.key]?.[st];
+        if (t && t.maxMarks === undefined && Object.keys(t.marks || {}).length > 0) {
+          t.maxMarks = prevMaxM;
+          lockedExistingCount++;
+        }
+      }
+    });
+  }
   state.school.name = name;
   state.school.udise = udise;
   state.maxMarks = maxM;
   saveState();
   updateDynamicLabels();
-  renderSettingsTab();
-  showToast("School & settings saved!", "success");
+  // Refresh school dropdown without wiping unrelated in-progress inputs on the Settings tab
+  const schSel = document.getElementById("schoolProfileSelect");
+  if (schSel) {
+    schSel.innerHTML = list.map((sc, i) => `<option value="${i}">${escapeHtml(sc.name)} (${escapeHtml(sc.udise)})</option>`).join("");
+    schSel.value = String(activeIdx);
+  }
+  if (lockedExistingCount > 0) {
+    showToast(`Settings saved! New tests use max ${maxM}. ${pluralTests(lockedExistingCount)} already saved kept max ${prevMaxM}.`, "success");
+  } else {
+    showToast("School & settings saved!", "success");
+  }
 });
 
 document.getElementById("btnAddSubject").addEventListener("click", () => {
-  const name = document.getElementById("newSubjectName").value.trim().toUpperCase();
+  const name = document.getElementById("newSubjectName").value.trim().replace(/\s+/g, " ").toUpperCase();
   const shortRaw = document.getElementById("newSubjectShort").value.trim().toUpperCase();
-  const maxST = Math.round(Number(document.getElementById("newSubjectMaxST").value));
+  const maxSTRaw = document.getElementById("newSubjectMaxST").value.trim();
+  const maxST = Number(maxSTRaw);
   if (!name) return showToast("Enter a subject name first.", "error");
-  if (Number.isNaN(maxST) || maxST < 1 || maxST > 25) return showToast("Max Slip Tests must be 1–25.", "error");
+  if (RESERVED_OBJECT_KEYS.has(name)) return showToast(`"${name}" is a reserved name. Choose a different subject name.`, "error");
+  if (/[*?~]/.test(name) || name.startsWith("—")) {
+    return showToast("Subject name cannot contain *, ?, ~ or start with —.", "error");
+  }
+  if (!maxSTRaw || !Number.isInteger(maxST) || maxST < 1 || maxST > 25) {
+    return showToast("Max Slip Tests must be a whole number from 1 to 25.", "error");
+  }
   if (state.subjects.some((s) => s.key === name || s.name.toUpperCase() === name)) {
     return showToast(`Subject "${name}" already exists.`, "error");
   }
   const short = (shortRaw || name.replace(/[^A-Z0-9]/g, "").slice(0, 3) || "SUB").slice(0, 5);
+  if (state.subjects.some((s) => s.short.toUpperCase() === short)) {
+    return showToast(`Short code "${short}" is already used by another subject. Enter a unique code.`, "error");
+  }
   state.subjects.push({ key: name, name, short, maxST });
   state.tests[name] = {};
   for (let i = 1; i <= maxST; i++) state.tests[name][i] = { date: "", marks: {} };
@@ -2825,9 +3095,13 @@ document.querySelectorAll("button[data-picker-target]").forEach((btn) => {
     const displayInp = document.getElementById(picker.dataset.displayTarget);
     const iso = parseDMYToISO(displayInp?.value || "");
     if (iso) picker.value = iso;
-    if (typeof picker.showPicker === "function") picker.showPicker();
-    else picker.click();
+    openNativeDatePicker(picker);
   });
+});
+
+["newHolidayDate", "genStartDate", "genEndDate"].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener("input", () => autoFormatDMYInput(el));
 });
 
 document.querySelectorAll("input[type='date'][data-display-target]").forEach((picker) => {
@@ -2875,28 +3149,38 @@ document.getElementById("btnGenWeekends").addEventListener("click", () => {
   const end = new Date(ey, em - 1, ed);
   const dayDiff = Math.round((end - cur) / 86400000);
   if (dayDiff > 370) return showToast("Please pick a range up to 1 year.", "error");
+  if (!isDateWithinAcademicYear(startIso, state.academicYear) || !isDateWithinAcademicYear(endIso, state.academicYear)) {
+    if (!confirm(`Some dates in ${formatDateDMY(startIso)} – ${formatDateDMY(endIso)} are outside Academic Year ${state.academicYear}. Generate anyway?`)) return;
+  }
 
+  const existing = new Set((state.holidays || []).map((h) => `${h.date}|${h.label.toLowerCase()}`));
   let added = 0;
   while (cur <= end) {
     const dow = cur.getDay();
     const dom = cur.getDate();
     const iso = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}-${String(dom).padStart(2, "0")}`;
-    if (dow === 0) {
-      state.holidays.push({ date: iso, label: "— SUNDAY (Holiday) —" });
-      added++;
-    } else if (dow === 6 && dom >= 8 && dom <= 14) {
-      state.holidays.push({ date: iso, label: "— 2nd SATURDAY (Holiday) —" });
-      added++;
+    let label = "";
+    if (dow === 0) label = "— SUNDAY (Holiday) —";
+    else if (dow === 6 && dom >= 8 && dom <= 14) label = "— 2nd SATURDAY (Holiday) —";
+    if (label) {
+      const k = `${iso}|${label.toLowerCase()}`;
+      if (!existing.has(k)) {
+        existing.add(k);
+        state.holidays.push({ date: iso, label });
+        added++;
+      }
     }
     cur.setDate(cur.getDate() + 1);
   }
   state.holidays = normalizeHolidays(state.holidays);
   saveState();
   renderHolidaysConfig();
-  showToast(`Generated ${added} weekend holiday entries.`, "success");
+  if (added === 0) showToast("All Sundays & 2nd Saturdays in this range are already added.", "info");
+  else showToast(`Generated ${added} new weekend holiday ${added === 1 ? "entry" : "entries"}.`, "success");
 });
 
 document.getElementById("btnClearHolidays").addEventListener("click", () => {
+  if (!state.holidays || state.holidays.length === 0) return;
   if (!confirm(`Clear all holidays for ${state.academicYear}?`)) return;
   state.holidays = [];
   saveState();
@@ -2917,7 +3201,9 @@ document.getElementById("gradeScopeFilter").addEventListener("change", (e) => {
 document.getElementById("btnToggleCriteria").addEventListener("click", (e) => {
   const box = document.getElementById("criteriaBox");
   box.classList.toggle("hidden");
-  e.target.textContent = box.classList.contains("hidden") ? "Show Grade Rules" : "Hide Grade Rules";
+  const isOpen = !box.classList.contains("hidden");
+  e.target.textContent = isOpen ? "Hide Grade Rules" : "Show Grade Rules";
+  e.target.setAttribute("aria-expanded", isOpen ? "true" : "false");
 });
 
 document.getElementById("schoolNotesInput").addEventListener("input", (e) => {
@@ -2931,7 +3217,7 @@ document.getElementById("newStudentYear").addEventListener("change", () => {
 
 document.getElementById("btnAddStudent").addEventListener("click", () => {
   const inp = document.getElementById("newStudentName");
-  const name = inp.value.trim();
+  const name = inp.value.trim().replace(/\s+/g, " ");
   if (!name) return showToast("Enter a student name first.", "error");
   const targetYearKey = document.getElementById("newStudentYear")?.value || store.activeYear;
   const targetYear = store.years[targetYearKey] || state;
@@ -2987,9 +3273,30 @@ document.getElementById("btnCloudSaveUrl").addEventListener("click", async () =>
     setCloudStatus("✕ Invalid URL. Paste the Google Apps Script Web App URL ending in /exec.", "error", "Invalid URL", "badge-blooming");
     return showToast("Paste a valid Google Apps Script /exec URL.", "error");
   }
-  localStorage.setItem(CLOUD_URL_KEY, url);
-  showToast("Connected! Checking Google Sheet...", "info");
-  await pullFromCloud(false);
+  try {
+    setCloudStatus("Testing connection to Google Sheet...", "info", "Testing...", "badge-editing");
+    const json = await fetchCloudSnapshot(url);
+    if (!json.empty && json.store && json.store.years) {
+      const ok = confirm("Connected! This Google Sheet already has saved data. Replace your local browser data with the sheet's data?");
+      if (!ok) {
+        setCloudStatus("Connection cancelled — local data was kept.", "info", "Not Connected", "badge-empty");
+        return;
+      }
+      safeStorageSet(CLOUD_URL_KEY, url);
+      applyIncomingCloudStore(json);
+      const t = new Date().toLocaleTimeString();
+      setCloudStatus(`✓ Connected & synced from Google Sheet at ${t}.`, "success", "Connected", "badge-saved");
+      showToast("Connected & loaded data from Google Sheet!", "success");
+    } else {
+      safeStorageSet(CLOUD_URL_KEY, url);
+      setLastSyncedUpdatedAt(json.updatedAt || "");
+      setCloudStatus("Connected to Google Sheet (sheet is empty). Click 'Push to Sheet' to upload your current data.", "info", "Connected", "badge-b");
+      showToast("Connected! Sheet is empty — click Push to Sheet to upload.", "info");
+    }
+  } catch (err) {
+    setCloudStatus(`✕ Could not connect to that URL: ${err.message || err}. Previous sync setting kept.`, "error", "Invalid URL", "badge-blooming");
+    showToast("Could not connect to Google Sheet URL.", "error");
+  }
 });
 
 document.getElementById("btnCloudPull").addEventListener("click", async () => {
@@ -3006,20 +3313,34 @@ document.getElementById("btnCloudPush").addEventListener("click", async () => {
 document.getElementById("btnCloudDisconnect").addEventListener("click", () => {
   if (!getCloudUrl()) return;
   if (!confirm("Disconnect Google Sheet sync? Your local data stays safe in this browser.")) return;
-  localStorage.setItem(CLOUD_URL_KEY, "__DISCONNECTED__");
+  clearTimeout(cloudPushTimer);
+  cloudPushTimer = null;
+  safeStorageSet(CLOUD_URL_KEY, "__DISCONNECTED__");
   document.getElementById("cloudSyncUrlInput").value = "";
   setCloudStatus("Disconnected. Data is now saved locally in this browser only.", "info", "Not Connected", "badge-empty");
   showToast("Disconnected from Google Sheet.", "info");
 });
 
-// Flush pending debounced cloud save if tab is hidden or closed right after Save
+// Warn before closing/refreshing tab with unsaved Marks Entry edits
+window.addEventListener("beforeunload", (e) => {
+  if (!isDirty) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
+
+// Flush pending debounced cloud save if tab is hidden or closed right after Save (respecting 64KB beacon limit)
 window.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden" && cloudPushTimer && getCloudUrl()) {
-    clearTimeout(cloudPushTimer);
-    cloudPushTimer = null;
     try {
-      navigator.sendBeacon(getCloudUrl(), new Blob([JSON.stringify(store)], { type: "text/plain;charset=utf-8" }));
-    } catch { /* ignore */ }
+      const payload = JSON.stringify(store);
+      if (new Blob([payload]).size <= 60000) {
+        const queued = navigator.sendBeacon(getCloudUrl(), new Blob([payload], { type: "text/plain;charset=utf-8" }));
+        if (queued) {
+          clearTimeout(cloudPushTimer);
+          cloudPushTimer = null;
+        }
+      }
+    } catch { /* keep unsynced flag true so reload detects it */ }
   }
 });
 
@@ -3028,8 +3349,11 @@ updateDynamicLabels();
 rebuildSubjectSelect();
 rebuildGradeScopeFilter();
 loadDraftForCurrentST();
-const initialTab = (location.hash || "").replace("#", "") || localStorage.getItem(ACTIVE_TAB_KEY) || "entry";
-activateTab(initialTab);
+const initialTab = (location.hash || "").replace("#", "").toLowerCase() || (safeStorageGet(ACTIVE_TAB_KEY) || "entry").toLowerCase();
+activateTab(initialTab, false);
+if (storeCorruptionWarning) {
+  showToast("Saved local data looked corrupted — backed up and restored defaults.", "error");
+}
 if (getCloudUrl()) {
   pullFromCloud(true);
 }
