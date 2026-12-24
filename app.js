@@ -2074,7 +2074,7 @@ function renderSettingsTab() {
         <span class="roster-actions">
           <select id="roster-sec-${idx}" name="roster-sec-${idx}" class="roster-sec-select" data-sec-idx="${idx}" aria-label="Section for ${escapeHtml(name)}">${secOptions}</select>
           <button type="button" class="edit-btn" title="Edit student name or section" aria-label="Edit ${escapeHtml(name)}" data-ed="${idx}">Edit</button>
-          <button type="button" class="rm-btn" title="Remove student" aria-label="Remove ${escapeHtml(name)}" data-rm="${idx}">&times;</button>
+          <button type="button" class="rm-btn" title="${state.students.length <= 1 ? "Keep at least 1 student" : "Remove student"}" aria-label="Remove ${escapeHtml(name)}" data-rm="${idx}" ${state.students.length <= 1 ? "disabled" : ""}>&times;</button>
         </span>`;
     }
     grid.appendChild(div);
@@ -2723,7 +2723,12 @@ function openCalendarModal(inputEl) {
 function closeCalendarModal() {
   const modal = document.getElementById("calModal");
   if (modal) modal.classList.add("hidden");
+  const prev = calTargetInput;
   calTargetInput = null;
+  if (prev) {
+    const trigger = document.getElementById(`${prev.id}Trigger`);
+    if (trigger && typeof trigger.focus === "function") trigger.focus();
+  }
 }
 
 function applyCalendarDate(iso) {

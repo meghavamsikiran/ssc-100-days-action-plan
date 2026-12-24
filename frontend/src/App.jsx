@@ -9,6 +9,10 @@ export default function App() {
     const script = document.createElement("script");
     script.src = "/legacy-app.js";
     script.async = false;
+    script.onerror = () => {
+      const info = document.getElementById("headerSchoolInfo");
+      if (info) info.textContent = "Failed to load app engine. Please refresh the page.";
+    };
     document.body.appendChild(script);
   }, []);
 
