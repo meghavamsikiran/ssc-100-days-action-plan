@@ -428,11 +428,20 @@ function rebuildSectionFilters() {
     el.innerHTML = optsHtml;
     el.value = activeSection;
   });
+  const newStuYear = document.getElementById("newStudentYear");
+  if (newStuYear) {
+    const years = Object.keys(store.years).sort();
+    const prevY = newStuYear.value;
+    newStuYear.innerHTML = years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");
+    newStuYear.value = years.includes(prevY) ? prevY : store.activeYear;
+  }
   const newStuSec = document.getElementById("newStudentSection");
   if (newStuSec) {
+    const targetYear = newStuYear?.value && store.years[newStuYear.value] ? store.years[newStuYear.value] : state;
+    const targetSecs = Array.isArray(targetYear.sections) && targetYear.sections.length ? targetYear.sections : ["A"];
     const prev = newStuSec.value;
-    newStuSec.innerHTML = sections.map((sec) => `<option value="${escapeHtml(sec)}">Sec ${escapeHtml(sec)}</option>`).join("");
-    newStuSec.value = sections.includes(prev) ? prev : (activeSection !== "all" ? activeSection : sections[0]);
+    newStuSec.innerHTML = targetSecs.map((sec) => `<option value="${escapeHtml(sec)}">Sec ${escapeHtml(sec)}</option>`).join("");
+    newStuSec.value = targetSecs.includes(prev) ? prev : (activeSection !== "all" && targetSecs.includes(activeSection) ? activeSection : targetSecs[0]);
   }
 }
 
@@ -1418,9 +1427,11 @@ function renderSettingsTab() {
     const div = document.createElement("div");
 
     if (editingStudentIdx === idx) {
+      const yearOptions = years.map((y) => `<option value="${escapeHtml(y)}" ${y === store.activeYear ? "selected" : ""}>${escapeHtml(y)}</option>`).join("");
       div.className = "roster-item is-editing";
       div.innerHTML = `
         <input type="text" class="roster-edit-input" data-edit-name="${idx}" value="${escapeHtml(name)}" maxlength="80" aria-label="Edit name for student ${rowNum + 1}" />
+        <select class="roster-sec-select" data-edit-year="${idx}" aria-label="Edit academic year for ${escapeHtml(name)}">${yearOptions}</select>
         <select class="roster-sec-select" data-edit-sec="${idx}" aria-label="Edit section for ${escapeHtml(name)}">${secOptions}</select>
         <span class="roster-actions">
           <button type="button" class="btn btn-sm btn-secondary" data-edit-cancel="1">Cancel</button>
@@ -1467,23 +1478,65 @@ function renderSettingsTab() {
     });
   });
 
+  grid.querySelectorAll("select[data-edit-year]").forEach((sel) => {
+    sel.addEventListener("change", (e) => {
+      const idx = Number(e.target.dataset.editYear);
+      const targetYear = store.years[e.target.value];
+      const secSel = grid.querySelector(`select[data-edit-sec="${idx}"]`);
+      if (!targetYear || !secSel) return;
+      const targetSecs = Array.isArray(targetYear.sections) && targetYear.sections.length ? targetYear.sections : ["A"];
+      const prev = secSel.value;
+      secSel.innerHTML = targetSecs.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+      secSel.value = targetSecs.includes(prev) ? prev : targetSecs[0];
+    });
+  });
+
   grid.querySelectorAll("button[data-edit-save]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const idx = Number(btn.dataset.editSave);
       const nameInp = grid.querySelector(`input[data-edit-name="${idx}"]`);
+      const yearSelEl = grid.querySelector(`select[data-edit-year="${idx}"]`);
       const secSel = grid.querySelector(`select[data-edit-sec="${idx}"]`);
       const trimmed = (nameInp?.value || "").trim();
+      const targetYearKey = yearSelEl?.value || store.activeYear;
+      const chosenSec = secSel?.value || getStudentSection(idx);
       if (!trimmed) return showToast("Student name cannot be empty.", "error");
+
+      if (targetYearKey !== store.activeYear) {
+        const targetYear = store.years[targetYearKey];
+        if (!targetYear) return showToast("Target academic year not found.", "error");
+        if (targetYear.students.some((n) => n.toLowerCase() === trimmed.toLowerCase())) {
+          return showToast(`"${trimmed}" already exists in ${targetYearKey}.`, "error");
+        }
+        if (state.students.length <= 1) {
+          return showToast("Keep at least 1 student in the current academic year.", "error");
+        }
+        if (!confirm(`Move "${trimmed}" from ${store.activeYear} to ${targetYearKey} (Section ${chosenSec})? Their marks in ${store.activeYear} will be removed.`)) {
+          return;
+        }
+        shiftStudentMarksOnRemove(idx);
+        state.students.splice(idx, 1);
+        targetYear.students.push(trimmed);
+        if (!targetYear.studentSections) targetYear.studentSections = {};
+        targetYear.studentSections[targetYear.students.length - 1] = chosenSec;
+        editingStudentIdx = null;
+        saveState();
+        updateDynamicLabels();
+        renderSettingsTab();
+        showToast(`Moved "${trimmed}" to ${targetYearKey} (Section ${chosenSec}).`, "success");
+        return;
+      }
+
       if (state.students.some((n, i) => i !== idx && n.toLowerCase() === trimmed.toLowerCase())) {
         return showToast(`"${trimmed}" is already in the student list.`, "error");
       }
       state.students[idx] = trimmed;
-      if (secSel) state.studentSections[idx] = secSel.value;
+      state.studentSections[idx] = chosenSec;
       editingStudentIdx = null;
       saveState();
       updateDynamicLabels();
       renderSettingsTab();
-      showToast(`Updated "${trimmed}" (Section ${getStudentSection(idx)}).`, "success");
+      showToast(`Updated "${trimmed}" (${store.activeYear}, Section ${chosenSec}).`, "success");
     });
   });
 
@@ -2410,22 +2463,31 @@ document.getElementById("schoolNotesInput").addEventListener("input", (e) => {
   saveState();
 });
 
+document.getElementById("newStudentYear").addEventListener("change", () => {
+  rebuildSectionFilters();
+});
+
 document.getElementById("btnAddStudent").addEventListener("click", () => {
   const inp = document.getElementById("newStudentName");
   const name = inp.value.trim();
   if (!name) return showToast("Enter a student name first.", "error");
-  if (state.students.some((n) => n.toLowerCase() === name.toLowerCase())) {
-    return showToast(`"${name}" is already in the student list.`, "error");
+  const targetYearKey = document.getElementById("newStudentYear")?.value || store.activeYear;
+  const targetYear = store.years[targetYearKey] || state;
+  const targetSecs = Array.isArray(targetYear.sections) && targetYear.sections.length ? targetYear.sections : ["A"];
+  const chosenSecRaw = document.getElementById("newStudentSection")?.value || targetSecs[0];
+  const chosenSec = targetSecs.includes(chosenSecRaw) ? chosenSecRaw : targetSecs[0];
+
+  if (targetYear.students.some((n) => n.toLowerCase() === name.toLowerCase())) {
+    return showToast(`"${name}" is already in ${targetYearKey}.`, "error");
   }
-  state.students.push(name);
-  const newIdx = state.students.length - 1;
-  const chosenSec = document.getElementById("newStudentSection")?.value || getSections()[0];
-  state.studentSections[newIdx] = chosenSec;
+  targetYear.students.push(name);
+  if (!targetYear.studentSections) targetYear.studentSections = {};
+  targetYear.studentSections[targetYear.students.length - 1] = chosenSec;
   inp.value = "";
   saveState();
   updateDynamicLabels();
   renderSettingsTab();
-  showToast(`Added "${name}" to Section ${chosenSec}.`, "success");
+  showToast(`Added "${name}" to ${targetYearKey} (Section ${chosenSec}).`, "success");
 });
 
 document.getElementById("newStudentName").addEventListener("keydown", (e) => {
