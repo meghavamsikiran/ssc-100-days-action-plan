@@ -1,13 +1,5 @@
 // Google Apps Script backend for 100 Days Action Plan (https://sscmarksentry.vercel.app)
-// Setup:
-// 1. Open Google Sheets -> Create a blank spreadsheet
-// 2. Click Extensions -> Apps Script
-// 3. Delete any existing code, paste ALL of this code, and click Save
-// 4. Click Deploy -> New deployment -> Select type: Web app
-//    - Execute as: Me
-//    - Who has access: Anyone
-// 5. Click Deploy -> Authorize access -> Copy the Web app URL
-// 6. Paste that URL into Settings & Sync -> Google Sheets Cloud Sync in the website!
+// Updated with LockService to prevent simultaneous-save corruption.
 
 const SHEET_NAME = "AppData";
 const CHUNK_SIZE = 45000;
@@ -26,7 +18,9 @@ function getOrCreateSheet() {
 }
 
 function doGet() {
+  const lock = LockService.getScriptLock();
   try {
+    lock.waitLock(10000);
     const sheet = getOrCreateSheet();
     const updatedAt = sheet.getRange("A2").getValue() || "";
     const count = Number(sheet.getRange("B2").getValue()) || 0;
@@ -42,14 +36,17 @@ function doGet() {
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(err) }))
       .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
   }
 }
 
 function doPost(e) {
+  const lock = LockService.getScriptLock();
   try {
+    lock.waitLock(15000);
     const raw = e && e.postData && e.postData.contents ? e.postData.contents : "";
     if (!raw) throw new Error("Empty request body");
-    // Validate JSON before saving
     JSON.parse(raw);
 
     const sheet = getOrCreateSheet();
@@ -74,5 +71,7 @@ function doPost(e) {
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(err) }))
       .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
   }
 }
