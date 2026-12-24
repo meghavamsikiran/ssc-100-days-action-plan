@@ -70,18 +70,21 @@ function createDefaultState() {
   SUBJECTS.forEach((s) => {
     tests[s.key] = {};
     for (let i = 1; i <= s.maxST; i++) {
-      tests[s.key][i] = { date: DEFAULT_DATES[i] || "", marks: {} };
+      tests[s.key][i] = { date: "", marks: {} };
     }
   });
-  // Pre-fill example data from user's Image 2 (TELUGU ST-1)
-  tests["TELUGU"][1].marks = {
-    0: "19",
-    1: "18",
-    2: "15",
-    3: "AB",
-    4: "12",
-    5: "6",
-    6: "5"
+  // Pre-fill example data from user's Image 2 (TELUGU ST-1 only)
+  tests["TELUGU"][1] = {
+    date: "2026-12-07",
+    marks: {
+      0: "19",
+      1: "18",
+      2: "15",
+      3: "AB",
+      4: "12",
+      5: "6",
+      6: "5"
+    }
   };
 
   return {
@@ -132,6 +135,21 @@ function loadState() {
     if (!raw) return createDefaultState();
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.tests || !parsed.students) return createDefaultState();
+
+    // One-time cleanup: remove old pre-filled DEFAULT_DATES from empty STs
+    // (never touches STs that have any marks/AB entered)
+    if (!localStorage.getItem("ssc2027_cleared_default_dates_v1")) {
+      SUBJECTS.forEach((s) => {
+        for (let i = 1; i <= s.maxST; i++) {
+          const t = parsed.tests[s.key]?.[i];
+          if (t && Object.keys(t.marks || {}).length === 0 && t.date === DEFAULT_DATES[i]) {
+            t.date = "";
+          }
+        }
+      });
+      localStorage.setItem("ssc2027_cleared_default_dates_v1", "1");
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+    }
     return parsed;
   } catch {
     return createDefaultState();
