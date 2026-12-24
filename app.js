@@ -1447,6 +1447,11 @@ function renderSettingsTab() {
   const years = Object.keys(store.years).sort();
   yearSel.innerHTML = years.map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");
   yearSel.value = store.activeYear;
+  const delYearBtn = document.getElementById("btnDeleteYear");
+  if (delYearBtn) {
+    delYearBtn.disabled = years.length <= 1;
+    delYearBtn.title = years.length <= 1 ? "Keep at least 1 academic year" : `Delete Academic Year ${store.activeYear}`;
+  }
 
   const expYearSel = document.getElementById("exportYearSelect");
   if (expYearSel) {
@@ -2365,6 +2370,54 @@ document.getElementById("btnAddSection").addEventListener("click", () => {
   updateDynamicLabels();
   renderSettingsTab();
   showToast(`Added Section ${next}! You can now map students to it below.`, "success");
+});
+
+document.getElementById("btnRenameYear").addEventListener("click", () => {
+  const oldKey = store.activeYear;
+  const nextLabel = prompt(`Rename Academic Year "${oldKey}" (format YYYY-YY, e.g., 2027-28):`, oldKey);
+  if (nextLabel === null) return;
+  const vYear = validateAcademicYearLabel(nextLabel);
+  if (!vYear.valid) return showToast(vYear.error, "error");
+  const newKey = vYear.value;
+  if (newKey === oldKey) return;
+  if (store.years[newKey]) return showToast(`Academic year "${newKey}" already exists.`, "error");
+
+  state.academicYear = newKey;
+  store.years[newKey] = state;
+  delete store.years[oldKey];
+  store.activeYear = newKey;
+  saveState();
+  updateDynamicLabels();
+  renderSettingsTab();
+  showToast(`Renamed Academic Year "${oldKey}" to "${newKey}".`, "success");
+});
+
+document.getElementById("btnDeleteYear").addEventListener("click", () => {
+  const years = Object.keys(store.years).sort();
+  if (years.length <= 1) return showToast("Keep at least 1 academic year.", "error");
+  const delKey = store.activeYear;
+  const conductedCount = getAllConductedTests("all").length;
+  const ok = confirm(
+    `Delete Academic Year "${delKey}" (${state.students.length} students, ${pluralTests(conductedCount)})?\n\nThis cannot be undone unless you exported a backup first.`
+  );
+  if (!ok) return;
+
+  delete store.years[delKey];
+  const remaining = Object.keys(store.years).sort();
+  store.activeYear = remaining[0];
+  state = store.years[store.activeYear];
+  activeST = 1;
+  gradeScope = "all";
+  activeSection = "all";
+  editingStudentIdx = null;
+  ensureValidActiveSelection();
+  saveState();
+  updateDynamicLabels();
+  rebuildSubjectSelect();
+  rebuildGradeScopeFilter();
+  loadDraftForCurrentST();
+  renderSettingsTab();
+  showToast(`Deleted Academic Year "${delKey}". Now viewing "${store.activeYear}".`, "success");
 });
 
 document.getElementById("btnNewYear").addEventListener("click", () => {
