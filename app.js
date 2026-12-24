@@ -961,9 +961,9 @@ function computeStudentGrades(studentIdx, scope = "all", useDraftForActive = fal
   else if (failCount === 2) { grade = "D-2"; category = "Blooming Stars"; badgeCls = "badge-d"; }
   else if (failCount === 3) { grade = "D-3"; category = "Blooming Stars"; badgeCls = "badge-d"; }
   else if (failCount >= 4) { grade = "D-4"; category = "Blooming Stars"; badgeCls = "badge-d"; }
-  else if (lowestPct < 45) { grade = "D-5"; category = "Blooming Stars"; badgeCls = "badge-d5"; }
+  else if (lowestPct <= 45) { grade = "D-5"; category = "Blooming Stars"; badgeCls = "badge-d5"; }
   else if (lowestPct < 60) { grade = "C"; category = "Rising Stars"; badgeCls = "badge-c"; }
-  else if (lowestPct < 80) { grade = "B"; category = "Rising Stars"; badgeCls = "badge-b"; }
+  else if (lowestPct <= 80) { grade = "B"; category = "Rising Stars"; badgeCls = "badge-b"; }
   else { grade = "A"; category = "Shining Stars"; badgeCls = "badge-a"; }
 
   return { subjectPcts, subjectTests, subjectAbsents, totalAbsents, subjectsCount: pctValues.length, lowestPct, grade, category, badgeCls };
@@ -1535,7 +1535,7 @@ function renderGradesTab() {
       if (pct === null) {
         return ab > 0 ? `<td><span class="badge badge-ab">AB</span></td>` : `<td class="badge-empty">—</td>`;
       }
-      const cls = pct >= 80 ? "badge-a" : pct >= 60 ? "badge-b" : pct >= 45 ? "badge-c" : pct >= 35 ? "badge-d5" : "badge-d";
+      const cls = pct > 80 ? "badge-a" : pct >= 60 ? "badge-b" : pct > 45 ? "badge-c" : pct >= 35 ? "badge-d5" : "badge-d";
       const metaParts = [];
       if (gradeScope === "all") metaParts.push(`${g.subjectTests[s.key]}/${s.maxST} ST`);
       if (ab > 0) metaParts.push(`${ab} AB`);
