@@ -1133,16 +1133,20 @@ function renderStatsGrid(stats) {
 
 function renderDateError() {
   const errEl = document.getElementById("stDateError");
-  const dateDisplay = document.getElementById("stDateDisplay");
+  const dateInput = document.getElementById("stDateInput");
   if (draftDateError) {
     errEl.textContent = draftDateError;
     errEl.className = "field-error";
-    dateDisplay.classList.add("is-invalid");
-    dateDisplay.setAttribute("aria-invalid", "true");
+    if (dateInput) {
+      dateInput.classList.add("is-invalid");
+      dateInput.setAttribute("aria-invalid", "true");
+    }
     return;
   }
-  dateDisplay.classList.remove("is-invalid");
-  dateDisplay.setAttribute("aria-invalid", "false");
+  if (dateInput) {
+    dateInput.classList.remove("is-invalid");
+    dateInput.setAttribute("aria-invalid", "false");
+  }
   const holiday = draftDate ? (state.holidays || []).find((h) => h.date === draftDate) : null;
   if (holiday) {
     const cleanLabel = holiday.label.replace(/^[—\s]+|[—\s]+$/g, "");
@@ -1188,8 +1192,6 @@ function updateEntryButtons() {
   const btnCancelBottom = document.getElementById("btnCancelTestBottom");
   const bottomStatus = document.getElementById("entryBottomStatus");
   const dateInput = document.getElementById("stDateInput");
-  const dateDisplay = document.getElementById("stDateDisplay");
-  const calBtn = document.getElementById("btnOpenCalendar");
   const saved = getSavedTest(activeSubject, activeST);
   const savedDate = getTestDate(saved, activeSection);
   const savedHasData = computeSTStats(activeSubject, activeST, activeSection).hasActivity || Boolean(savedDate);
@@ -1211,9 +1213,7 @@ function updateEntryButtons() {
       ? "Clear all marks and date for this Slip Test"
       : `Clear marks and date for Section ${activeSection} in this Slip Test`;
     bottomStatus.textContent = isDirty ? "You have unsaved changes." : "Editing date & marks — click Save when done.";
-    dateInput.disabled = false;
-    dateDisplay.disabled = false;
-    calBtn.disabled = false;
+    if (dateInput) dateInput.disabled = false;
   } else {
     badge.className = "badge badge-saved";
     badge.textContent = "Saved";
@@ -1226,9 +1226,7 @@ function updateEntryButtons() {
     btnClear.disabled = true;
     btnClear.title = "Click Edit first to clear this Slip Test";
     bottomStatus.textContent = "All changes saved. Click Edit to change date or marks.";
-    dateInput.disabled = true;
-    dateDisplay.disabled = true;
-    calBtn.disabled = true;
+    if (dateInput) dateInput.disabled = true;
   }
 }
 
@@ -1247,7 +1245,6 @@ function renderEntryTab() {
   document.getElementById("entryMarksHeader").textContent = `Marks (0–${maxM}) / AB`;
 
   document.getElementById("stDateInput").value = draftDate || "";
-  document.getElementById("stDateDisplay").value = draftDateError ? draftDateText : formatDateDMY(draftDate || "");
   document.getElementById("stProgressText").textContent = `ST-${activeST} of ${subj.maxST}`;
   const secTag = activeSection !== "all" ? ` (Section ${escapeHtml(activeSection)})` : "";
   document.getElementById("entryTableTitle").innerHTML = `${escapeHtml(subj.name)} — ST-${activeST}${secTag} <span id="entryModeBadge" class="badge"></span>`;
@@ -1298,8 +1295,7 @@ function renderEntryTab() {
       if (b) { b.disabled = true; if (id.includes("Save") || id.includes("Cancel")) b.classList.add("hidden"); }
     });
     document.getElementById("btnClearTest").disabled = true;
-    document.getElementById("stDateDisplay").disabled = true;
-    document.getElementById("btnOpenCalendar").disabled = true;
+    document.getElementById("stDateInput").disabled = true;
     return;
   }
   ["btnEditTest", "btnSaveTest", "btnEditTestBottom", "btnSaveTestBottom"].forEach((id) => {
@@ -2679,10 +2675,10 @@ function autoFormatDMYInput(inputEl) {
 }
 
 function handleDateChange(e) {
-  draftDate = e.target.value;
-  draftDateText = formatDateDMY(draftDate);
-  document.getElementById("stDateDisplay").value = draftDateText;
-  draftDateError = "";
+  const val = String(e.target.value || "").trim();
+  draftDate = val;
+  draftDateText = formatDateDMY(val);
+  draftDateError = val && !isValidISODate(val) ? "Please pick a valid date." : "";
   isDirty = true;
   renderDateError();
   renderValidationBanner();
@@ -2690,44 +2686,6 @@ function handleDateChange(e) {
 }
 document.getElementById("stDateInput").addEventListener("input", handleDateChange);
 document.getElementById("stDateInput").addEventListener("change", handleDateChange);
-
-document.getElementById("btnOpenCalendar").addEventListener("click", () => {
-  if (!isEditing) return;
-  const picker = document.getElementById("stDateInput");
-  picker.value = draftDate || "";
-  openNativeDatePicker(picker);
-});
-
-document.getElementById("stDateDisplay").addEventListener("input", (e) => {
-  const val = autoFormatDMYInput(e.target).trim();
-  draftDateText = val;
-  isDirty = true;
-  if (val === "") {
-    draftDate = "";
-    draftDateError = "";
-    document.getElementById("stDateInput").value = "";
-  } else {
-    const iso = parseDMYToISO(val);
-    if (iso) {
-      draftDate = iso;
-      draftDateError = "";
-      document.getElementById("stDateInput").value = iso;
-    } else {
-      draftDate = "";
-      draftDateError = "Enter a valid date as DD-MM-YYYY (e.g., 07-12-2026).";
-    }
-  }
-  renderDateError();
-  renderValidationBanner();
-  updateEntryButtons();
-});
-
-document.getElementById("stDateDisplay").addEventListener("blur", (e) => {
-  if (draftDate && !draftDateError) {
-    draftDateText = formatDateDMY(draftDate);
-    e.target.value = draftDateText;
-  }
-});
 
 function handleEditTest() {
   isEditing = true;
@@ -2752,12 +2710,11 @@ function handleSaveTest() {
     else delete cleanedMarks[idx];
   });
 
-  const dateDisplayVal = document.getElementById("stDateDisplay").value.trim();
+  const dateDisplayVal = document.getElementById("stDateInput").value.trim();
   const hasMarksInScope = targetIndices.some((idx) => cleanedMarks[idx] !== undefined);
   if (dateDisplayVal !== "") {
-    const parsedIso = parseDMYToISO(dateDisplayVal);
-    if (!parsedIso) draftDateError = "Enter a valid date as DD-MM-YYYY (e.g., 07-12-2026).";
-    else draftDate = parsedIso;
+    if (!isValidISODate(dateDisplayVal)) draftDateError = "Please pick a valid date.";
+    else draftDate = dateDisplayVal;
   } else if (hasMarksInScope) {
     draftDateError = "Date is required before saving marks.";
   } else {
@@ -3159,40 +3116,10 @@ document.getElementById("btnAddSubject").addEventListener("click", () => {
   showToast(`Added subject "${name}" (Max ${maxST} STs).`, "success");
 });
 
-// Wire all Holiday Calendar pickers (DD-MM-YYYY text input + native calendar button)
-document.querySelectorAll("button[data-picker-target]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const picker = document.getElementById(btn.dataset.pickerTarget);
-    if (!picker) return;
-    const displayInp = document.getElementById(picker.dataset.displayTarget);
-    const iso = parseDMYToISO(displayInp?.value || "");
-    if (iso) picker.value = iso;
-    openNativeDatePicker(picker);
-  });
-});
-
-["newHolidayDate", "genStartDate", "genEndDate"].forEach((id) => {
-  const el = document.getElementById(id);
-  if (el) el.addEventListener("input", () => autoFormatDMYInput(el));
-});
-
-document.querySelectorAll("input[type='date'][data-display-target]").forEach((picker) => {
-  const sync = () => {
-    const displayInp = document.getElementById(picker.dataset.displayTarget);
-    if (displayInp && picker.value) {
-      displayInp.value = formatDateDMY(picker.value);
-      displayInp.classList.remove("is-invalid");
-    }
-  };
-  picker.addEventListener("input", sync);
-  picker.addEventListener("change", sync);
-});
-
 document.getElementById("btnAddHoliday").addEventListener("click", () => {
-  const dateRaw = document.getElementById("newHolidayDate").value.trim();
+  const iso = document.getElementById("newHolidayDate").value.trim();
   const label = document.getElementById("newHolidayLabel").value.trim();
-  const iso = parseDMYToISO(dateRaw);
-  if (!iso) return showToast("Enter holiday date as DD-MM-YYYY.", "error");
+  if (!isValidISODate(iso)) return showToast("Please pick a valid holiday date.", "error");
   if (!label) return showToast("Enter a holiday label.", "error");
   if (!isDateWithinAcademicYear(iso, state.academicYear)) {
     if (!confirm(`Holiday date ${formatDateDMY(iso)} is outside Academic Year ${state.academicYear}. Add it anyway?`)) return;
@@ -3222,9 +3149,9 @@ document.getElementById("btnAddHoliday").addEventListener("click", () => {
 });
 
 document.getElementById("btnGenWeekends").addEventListener("click", () => {
-  const startIso = parseDMYToISO(document.getElementById("genStartDate").value.trim());
-  const endIso = parseDMYToISO(document.getElementById("genEndDate").value.trim());
-  if (!startIso || !endIso) return showToast("Enter start and end dates as DD-MM-YYYY.", "error");
+  const startIso = document.getElementById("genStartDate").value.trim();
+  const endIso = document.getElementById("genEndDate").value.trim();
+  if (!isValidISODate(startIso) || !isValidISODate(endIso)) return showToast("Please pick valid start and end dates.", "error");
   if (endIso < startIso) return showToast("End date must be on or after start date.", "error");
   const [sy, sm, sd] = startIso.split("-").map(Number);
   const [ey, em, ed] = endIso.split("-").map(Number);

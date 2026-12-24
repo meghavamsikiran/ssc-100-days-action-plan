@@ -781,8 +781,7 @@ th.col-sno, td.col-sno { width: 52px; font-weight: 600; color: var(--muted); }
 
 .mark-input:disabled,
 input[type="date"]:disabled,
-input:read-only,
-#stDateDisplay:disabled {
+input:read-only {
   background: #f1f5f9;
   color: #334155;
   border-color: #e2e8f0;
@@ -790,43 +789,19 @@ input:read-only,
 }
 .is-invalid,
 .mark-input.is-invalid,
-#stDateDisplay.is-invalid {
+#stDateInput.is-invalid {
   border-color: var(--red) !important;
   background: var(--red-soft) !important;
   box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.12) !important;
 }
 
-.date-input-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.date-input-wrap #stDateDisplay {
-  flex: 1;
+#stDateInput {
   font-weight: 600;
-  letter-spacing: 0.02em;
 }
-.date-cal-btn {
-  border: 1px solid #cbd5e1;
-  background: var(--surface-2);
-  border-radius: 8px;
-  padding: 8px 10px;
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.date-cal-btn:hover:not(:disabled) { background: #e2e8f0; }
-.date-cal-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.hidden-date-picker {
-  position: absolute;
-  right: 0;
-  top: 0;
-  width: 38px;
-  height: 100%;
-  opacity: 0;
-  pointer-events: none;
+.compact-date-input {
+  width: 158px !important;
+  padding: 7px 9px !important;
+  font-size: 13px !important;
 }
 .ab-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 

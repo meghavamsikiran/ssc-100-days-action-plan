@@ -55,12 +55,8 @@
           <select id="entrySectionFilter"></select>
         </div>
         <div class="control-group">
-          <label for="stDateDisplay">Date of Test (DD-MM-YYYY)</label>
-          <div class="date-input-wrap">
-            <input type="text" id="stDateDisplay" placeholder="DD-MM-YYYY" maxlength="10" inputmode="numeric" autocomplete="off" />
-            <button type="button" class="date-cal-btn" id="btnOpenCalendar" title="Pick date from calendar" aria-label="Pick date from calendar">📅</button>
-            <input type="date" id="stDateInput" class="hidden-date-picker" tabindex="-1" aria-hidden="true" />
-          </div>
+          <label for="stDateInput">Date of Test</label>
+          <input type="date" id="stDateInput" min="2000-01-01" max="2100-12-31" />
           <span class="field-error hidden" id="stDateError"></span>
         </div>
         <div class="control-group st-summary-chip">
@@ -369,27 +365,15 @@
             <p class="muted">Shown in Sheet 1: Daily Log for the active academic year. Add festivals or auto-generate weekends for any new year.</p>
           </div>
           <div class="btn-row">
-            <div class="date-input-wrap compact-date-wrap">
-              <input type="text" id="newHolidayDate" placeholder="DD-MM-YYYY" aria-label="Holiday date (DD-MM-YYYY)" maxlength="10" inputmode="numeric" autocomplete="off" />
-              <button type="button" class="date-cal-btn" data-picker-target="newHolidayDatePicker" title="Pick holiday date" aria-label="Pick holiday date">📅</button>
-              <input type="date" id="newHolidayDatePicker" class="hidden-date-picker" data-display-target="newHolidayDate" tabindex="-1" aria-hidden="true" />
-            </div>
+            <input type="date" id="newHolidayDate" class="compact-date-input" aria-label="Holiday date" min="2000-01-01" max="2100-12-31" />
             <input type="text" id="newHolidayLabel" placeholder="Holiday name..." aria-label="Holiday name" class="inline-input" maxlength="60" />
             <button class="btn btn-sm btn-primary" id="btnAddHoliday">Add</button>
           </div>
         </div>
         <div class="holiday-gen-bar">
           <span class="muted">Auto-fill weekends (Sundays &amp; 2nd Saturdays):</span>
-          <div class="date-input-wrap compact-date-wrap">
-            <input type="text" id="genStartDate" placeholder="Start DD-MM-YYYY" aria-label="Weekend range start date (DD-MM-YYYY)" maxlength="10" inputmode="numeric" autocomplete="off" />
-            <button type="button" class="date-cal-btn" data-picker-target="genStartDatePicker" title="Pick start date" aria-label="Pick start date">📅</button>
-            <input type="date" id="genStartDatePicker" class="hidden-date-picker" data-display-target="genStartDate" tabindex="-1" aria-hidden="true" />
-          </div>
-          <div class="date-input-wrap compact-date-wrap">
-            <input type="text" id="genEndDate" placeholder="End DD-MM-YYYY" aria-label="Weekend range end date (DD-MM-YYYY)" maxlength="10" inputmode="numeric" autocomplete="off" />
-            <button type="button" class="date-cal-btn" data-picker-target="genEndDatePicker" title="Pick end date" aria-label="Pick end date">📅</button>
-            <input type="date" id="genEndDatePicker" class="hidden-date-picker" data-display-target="genEndDate" tabindex="-1" aria-hidden="true" />
-          </div>
+          <input type="date" id="genStartDate" class="compact-date-input" aria-label="Weekend range start date" min="2000-01-01" max="2100-12-31" />
+          <input type="date" id="genEndDate" class="compact-date-input" aria-label="Weekend range end date" min="2000-01-01" max="2100-12-31" />
           <button type="button" class="btn btn-sm btn-secondary" id="btnGenWeekends">Generate Weekends</button>
           <button type="button" class="btn btn-sm btn-danger-ghost" id="btnClearHolidays">Clear Holidays</button>
         </div>
