@@ -5,7 +5,7 @@ const CLOUD_URL_KEY = "ssc_gsheet_webapp_url_v1";
 const ACTIVE_YEAR_KEY = "ssc_active_year_v1";
 const LAST_SYNCED_AT_KEY = "ssc_last_synced_at_v1";
 const HAS_UNSYNCED_KEY = "ssc_has_unsynced_v1";
-const DEFAULT_CLOUD_URL = "https://script.google.com/macros/s/AKfycbwYbXr61C-HNMVU3iNCmNnWW26eJAyUh91Cxht0CKgqe5Y31KXgrEQ8qTFwG4Aom6Vq2Q/exec";
+const DEFAULT_CLOUD_URL = "https://script.google.com/macros/s/AKfycbydt-9HQV5YiloMfyEX6bKE5SUz0wRR_uBOvX62X0ON8cmPCTkJU-GHdJQ-WX6AHjIFBg/exec";
 const RESERVED_OBJECT_KEYS = new Set([
   "__PROTO__", "CONSTRUCTOR", "PROTOTYPE", "TOSTRING", "VALUEOF",
   "HASOWNPROPERTY", "ISPROTOTYPEOF", "PROPERTYISENUMERABLE", "TOLOCALESTRING"
