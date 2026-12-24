@@ -82,7 +82,6 @@
             <button class="btn btn-sm btn-primary hidden" id="btnEditTest">Edit</button>
             <button class="btn btn-sm btn-secondary hidden" id="btnCancelTest">Cancel</button>
             <button class="btn btn-sm btn-primary hidden" id="btnSaveTest">Save</button>
-            <button class="btn btn-sm btn-secondary" id="btnShareSubject">Export Subject</button>
             <button class="btn btn-sm btn-danger-ghost" id="btnClearTest">Clear ST</button>
           </div>
         </div>
@@ -303,8 +302,7 @@
           </div>
         </details>
       </div>
-      <div class="two-col">
-        <div class="panel-card">
+      <div class="panel-card">
           <h2>School &amp; Academic Year</h2>
           <p class="muted">Switch years anytime without losing past records. Appears at the top of both Excel sheets.</p>
           <div class="form-stack">
@@ -331,30 +329,6 @@
             </div>
             <button class="btn btn-primary" id="btnSaveSchool">Save Settings</button>
           </div>
-        </div>
-
-        <div class="panel-card">
-          <div class="card-header" style="margin-bottom:6px;">
-            <h2>Import &amp; Export Data</h2>
-            <span class="badge badge-b" id="syncActiveYearBadge">Year: 2026-27</span>
-          </div>
-          <p class="muted">Choose a year to export, or import a teacher's subject JSON or full year backup. Subject files check Academic Year automatically.</p>
-          <div class="form-stack">
-            <label>Export Academic Year
-              <div class="btn-row" style="width:100%;">
-                <select id="exportYearSelect" style="flex:1;"></select>
-                <button class="btn btn-secondary" id="btnExportAll">Export Data</button>
-              </div>
-            </label>
-            <label>Import JSON File (Subject, Single Year, or All Years)
-              <input type="file" id="importFileInput" accept=".json,application/json" />
-            </label>
-            <div class="btn-row">
-              <button class="btn btn-primary" id="btnImportMerge">Import</button>
-            </div>
-            <div id="importStatusBanner" class="inline-alert hidden" role="status" aria-live="polite"></div>
-          </div>
-        </div>
       </div>
 
       <div class="panel-card">
