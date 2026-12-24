@@ -43,10 +43,14 @@
   <main class="container">
     <!-- TAB 1: MARKS ENTRY -->
     <section id="tab-entry" class="tab-panel active" role="tabpanel" aria-labelledby="tabbtn-entry">
-      <div class="panel-card controls-card">
+      <div class="panel-card controls-card controls-card-4">
         <div class="control-group">
           <label for="subjectSelect">Subject</label>
           <select id="subjectSelect"></select>
+        </div>
+        <div class="control-group">
+          <label for="entrySectionFilter">Section</label>
+          <select id="entrySectionFilter"></select>
         </div>
         <div class="control-group">
           <label for="stDateDisplay">Date of Test (DD-MM-YYYY)</label>
@@ -120,6 +124,7 @@
             <p class="muted" id="gradesSubtitle">Calculated from each student's lowest subject percentage across conducted slip tests.</p>
           </div>
           <div class="card-header-actions">
+            <select id="gradeSectionFilter" class="scope-select" aria-label="Filter grades by Section"></select>
             <select id="gradeScopeFilter" class="scope-select" aria-label="Filter grades by Slip Test">
               <option value="all">Overall (All STs)</option>
             </select>
@@ -167,7 +172,10 @@
             <h2>Sheet 1: Daily Slip Test Log</h2>
             <p class="muted">Student names are excluded. Tests with 0 completed students (all AB) are shown as logs but excluded from averages.</p>
           </div>
-          <button class="btn btn-sm btn-primary" id="btnDownloadExcelS1">Download .xlsx</button>
+          <div class="card-header-actions">
+            <select id="sheet1SectionFilter" class="scope-select" aria-label="Filter Sheet 1 by Section"></select>
+            <button class="btn btn-sm btn-primary" id="btnDownloadExcelS1">Download .xlsx</button>
+          </div>
         </div>
         <div class="excel-banner">
           <span><strong>School:</strong> <span data-school="name"></span></span>
@@ -206,7 +214,10 @@
             <h2>Sheet 2: Subject-Wise Analysis</h2>
             <p class="muted">Auto-calculated averages from Sheet 1 (tests with at least 1 completed student). Exported with live Excel formulas (COUNTIFS / AVERAGEIFS).</p>
           </div>
-          <button class="btn btn-sm btn-primary" id="btnDownloadExcelS2">Download .xlsx</button>
+          <div class="card-header-actions">
+            <select id="sheet2SectionFilter" class="scope-select" aria-label="Filter Sheet 2 by Section"></select>
+            <button class="btn btn-sm btn-primary" id="btnDownloadExcelS2">Download .xlsx</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table class="excel-table">
@@ -330,11 +341,26 @@
       <div class="panel-card">
         <div class="card-header">
           <div>
-            <h2>Student Roster (<span id="rosterCount">0</span> Students)</h2>
-            <p class="muted">Names are shown only to teachers in the web form — never included in the downloaded Excel sheets.</p>
+            <h2>Sections (<span id="sectionCount">1</span>)</h2>
+            <p class="muted">Starts with Section A. Add Section B, C, etc. anytime in future academic years and map students below.</p>
           </div>
           <div class="btn-row">
+            <button type="button" class="btn btn-sm btn-primary" id="btnAddSection">+ Add Section</button>
+          </div>
+        </div>
+        <div class="section-chips" id="sectionChips"></div>
+      </div>
+
+      <div class="panel-card">
+        <div class="card-header">
+          <div>
+            <h2>Student Roster (<span id="rosterCount">0</span> Students)</h2>
+            <p class="muted">Map each student to their Section (A, B, C…). Names are never included in the downloaded Excel sheets.</p>
+          </div>
+          <div class="btn-row">
+            <select id="rosterSectionFilter" class="scope-select" aria-label="Filter roster by section"></select>
             <input type="text" id="newStudentName" placeholder="Add student name..." class="inline-input" maxlength="80" />
+            <select id="newStudentSection" class="short-input" aria-label="Section for new student"></select>
             <button class="btn btn-sm btn-primary" id="btnAddStudent">Add</button>
           </div>
         </div>
