@@ -344,7 +344,8 @@ function loadStore() {
           const years = {};
           yearKeys.forEach((yk) => { years[yk] = normalizeYearData(parsed.years[yk], yk); });
           const activeYear = years[parsed.activeYear] ? parsed.activeYear : yearKeys[0];
-          return { version: 3, activeYear, years };
+          const schools = Array.isArray(parsed.schools) && parsed.schools.length > 0 ? parsed.schools : undefined;
+          return schools ? { version: 3, activeYear, schools, years } : { version: 3, activeYear, years };
         }
       }
     }
@@ -454,6 +455,10 @@ async function pushToCloud(silent = true) {
 async function pullFromCloud(silent = false) {
   const url = getCloudUrl();
   if (!url) return false;
+  if (silent && isDirty) {
+    setCloudStatus("Editing in progress — cloud refresh paused to protect unsaved changes.", "info", "Connected", "badge-b");
+    return false;
+  }
   try {
     setCloudStatus("Loading latest data from Google Sheet...", "info", "Syncing...", "badge-editing");
     const res = await fetch(`${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`);
@@ -672,9 +677,10 @@ function computeSTStats(subjectKey, stNum, secFilter = "all") {
   };
 }
 
-function computeStudentGrades(studentIdx, scope = "all", useDraftForActive = false) {
+function computeStudentGrades(studentIdx, scope = "all", useDraftForActive = false, subjectFilter = "all") {
   const maxM = getMaxMarks();
-  const subjects = getSubjects();
+  const allSubjs = getSubjects();
+  const subjects = subjectFilter === "all" ? allSubjs : allSubjs.filter((s) => s.key === subjectFilter);
   const subjectPcts = {};
   const subjectTests = {};
   const subjectAbsents = {};
@@ -1020,11 +1026,11 @@ function renderEntryTab() {
   tbody.innerHTML = "";
   if (allSecIndices.length === 0) {
     tbody.innerHTML = `<tr><td colspan="6" style="padding:18px;color:#64748b;">No students mapped to Section ${escapeHtml(activeSection)} yet. Go to <strong>Settings &amp; Sync → Student Roster</strong> to assign students.</td></tr>`;
-    document.getElementById("btnEditTest").disabled = true;
-    document.getElementById("btnSaveTest").disabled = true;
+    ["btnEditTest", "btnSaveTest", "btnCancelTest", "btnEditTestBottom", "btnSaveTestBottom", "btnCancelTestBottom"].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) { b.disabled = true; if (id.includes("Save") || id.includes("Cancel")) b.classList.add("hidden"); }
+    });
     document.getElementById("btnClearTest").disabled = true;
-    document.getElementById("btnEditTestBottom").disabled = true;
-    document.getElementById("btnSaveTestBottom").disabled = true;
     document.getElementById("stDateDisplay").disabled = true;
     document.getElementById("btnOpenCalendar").disabled = true;
     return;
@@ -1252,7 +1258,7 @@ function renderGradesTab() {
 
   visibleIndices.forEach((idx, rowNum) => {
     const name = state.students[idx];
-    const g = computeStudentGrades(idx, gradeScope, false);
+    const g = computeStudentGrades(idx, gradeScope, false, gradeSubject);
     if (g.grade === "A") counts.A++;
     else if (g.grade === "B") counts.B++;
     else if (g.grade === "C") counts.C++;
@@ -2580,6 +2586,7 @@ function switchActiveYear(nextYearKey) {
   state = store.years[store.activeYear];
   activeST = 1;
   gradeScope = "all";
+  gradeSubject = "all";
   editingStudentIdx = null;
   ensureValidActiveSelection();
   saveState();
@@ -3003,6 +3010,17 @@ document.getElementById("btnCloudDisconnect").addEventListener("click", () => {
   document.getElementById("cloudSyncUrlInput").value = "";
   setCloudStatus("Disconnected. Data is now saved locally in this browser only.", "info", "Not Connected", "badge-empty");
   showToast("Disconnected from Google Sheet.", "info");
+});
+
+// Flush pending debounced cloud save if tab is hidden or closed right after Save
+window.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && cloudPushTimer && getCloudUrl()) {
+    clearTimeout(cloudPushTimer);
+    cloudPushTimer = null;
+    try {
+      navigator.sendBeacon(getCloudUrl(), new Blob([JSON.stringify(store)], { type: "text/plain;charset=utf-8" }));
+    } catch { /* ignore */ }
+  }
 });
 
 // Boot
